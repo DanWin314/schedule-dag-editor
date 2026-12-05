@@ -1,0 +1,390 @@
+:root {
+  --color-done: #52c41a;
+  --color-doing: #1890ff;
+  --color-todo: #faad14;
+  --color-focus: #f5222d;
+  --color-dimmed: #bfbfbf;
+  --color-bg: #fafafa;
+  --color-border: #d9d9d9;
+  --color-text: #262626;
+  --color-text-secondary: #8c8c8c;
+  --color-axis-line: #e8e8e8;
+  --color-axis-label: #8c8c8c;
+
+  --type-0: #f5222d;
+  --type-1: #fa8c16;
+  --type-2: #faad14;
+  --type-3: #a0d911;
+  --type-4: #13c2c2;
+  --type-5: #1890ff;
+  --type-6: #722ed1;
+  --type-7: #eb2f96;
+
+  --complexity-0: #d9f7be;
+  --complexity-1: #b7eb8f;
+  --complexity-2: #73d13d;
+  --complexity-3: #389e0d;
+  --complexity-4: #135200;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body, #root {
+  width: 100%;
+  height: 100%;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  color: var(--color-text);
+}
+
+.app-layout {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+}
+
+.editor-wrapper {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+}
+
+/* 隐藏 React Flow 框选松手后的选中范围提示框（.react-flow__nodesselection），
+   统一为被框选中的节点/边高亮（selected） */
+.react-flow__nodesselection {
+  display: none;
+}
+
+.task-node {
+  min-width: 120px;
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 2px solid var(--color-border);
+  border-radius: 6px;
+  background: #fff;
+  font-size: 13px;
+  line-height: 1.4;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: box-shadow 0.15s, border-color 0.15s;
+}
+
+.task-node:hover {
+  box-shadow: 0 2px 8px rgba(0,0,0,0.12);
+}
+
+.task-node--selected {
+  border-color: var(--color-focus);
+  box-shadow: 0 0 0 3px rgba(245, 34, 45, 0.25);
+}
+
+.task-node--focus {
+  /* isFocus 仅作逻辑焦点（InfoPanel 对应节点），不做视觉高亮。视觉高亮统一用 selected */
+}
+
+.task-node__content {
+  font-weight: 500;
+  white-space: pre-wrap;
+  word-break: break-word;
+  /* 编辑态下作为 textarea 的占位骨架，保证两者尺寸一致 */
+  min-height: 1.4em;
+}
+
+.task-node__editor {
+  /* 覆盖式：与 .task-node__content 占用同样的 flex 空间，无额外 border/padding，节点容器尺寸不变 */
+  width: 100%;
+  min-height: 1.4em;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  outline: none;
+  box-shadow: none;
+  resize: none;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: inherit;
+  overflow: hidden;
+  /* 自动高度：用 field-sizing 让 textarea 跟随内容（Chrome 123+），不支持时 rows=1 */
+  field-sizing: content;
+}
+
+.task-node--editing {
+  border-color: var(--color-doing);
+  box-shadow: 0 0 0 3px rgba(24, 144, 255, 0.25);
+}
+
+.task-node__meta {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.task-node__type-badge {
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: #f0f0f0;
+  font-size: 10px;
+}
+
+.task-node__status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform 0.1s, box-shadow 0.1s;
+}
+
+.task-node__status-dot:hover {
+  transform: scale(1.5);
+  box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.08);
+}
+
+.task-node__deadline {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.task-node.color-done { border-left: 4px solid var(--color-done); }
+.task-node.color-doing { border-left: 4px solid var(--color-doing); }
+.task-node.color-todo { border-left: 4px solid var(--color-todo); }
+
+.task-node.color-focus-chain { border-left: 4px solid var(--color-focus); }
+.task-node.color-dimmed { opacity: 0.45; }
+
+/* 染色模式 dependency 下焦点节点本身：比前驱链节点更突出 */
+.task-node.color-focus {
+  border-color: var(--color-focus);
+  box-shadow: 0 0 0 3px rgba(245, 34, 45, 0.35);
+}
+
+.task-node.color-complexity.complexity-0 { background: var(--complexity-0); }
+.task-node.color-complexity.complexity-1 { background: var(--complexity-1); }
+.task-node.color-complexity.complexity-2 { background: var(--complexity-2); }
+.task-node.color-complexity.complexity-3 { background: var(--complexity-3); color: #fff; }
+.task-node.color-complexity.complexity-4 { background: var(--complexity-4); color: #fff; }
+
+.task-node.type-0 { border-top: 3px solid var(--type-0); }
+.task-node.type-1 { border-top: 3px solid var(--type-1); }
+.task-node.type-2 { border-top: 3px solid var(--type-2); }
+.task-node.type-3 { border-top: 3px solid var(--type-3); }
+.task-node.type-4 { border-top: 3px solid var(--type-4); }
+.task-node.type-5 { border-top: 3px solid var(--type-5); }
+.task-node.type-6 { border-top: 3px solid var(--type-6); }
+.task-node.type-7 { border-top: 3px solid var(--type-7); }
+
+.task-node--delete-mode {
+  cursor: not-allowed;
+  border-style: dashed;
+}
+
+.time-axis-grid {
+  pointer-events: none;
+}
+
+.time-axis-line {
+  stroke: var(--color-axis-line);
+  stroke-width: 1;
+}
+
+.time-axis-label {
+  fill: var(--color-axis-label);
+  font-size: 11px;
+  font-family: inherit;
+}
+
+/* 拖出创建节点预览框 */
+.node-create-preview-rect {
+  fill: rgba(24, 144, 255, 0.08);
+  stroke: #1890ff;
+  stroke-width: 1.5;
+  stroke-dasharray: 5 3;
+}
+
+.node-create-preview-text {
+  fill: #1890ff;
+  font-size: 12px;
+  font-family: inherit;
+  opacity: 0.7;
+}
+
+.node-create-preview-label-text {
+  fill: #1890ff;
+  font-size: 12px;
+  font-family: inherit;
+  font-weight: 600;
+}
+
+.dangling-highlight {
+  animation: pulse-border 1s ease-in-out infinite;
+}
+
+@keyframes pulse-border {
+  0%, 100% { box-shadow: 0 0 0 2px var(--color-focus); }
+  50% { box-shadow: 0 0 0 4px var(--color-focus); }
+}
+
+.app-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.app-body > .editor-wrapper {
+  flex: 1;
+}
+
+.info-panel {
+  width: 280px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--color-border);
+  background: #fff;
+  padding: 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.info-panel--empty {
+  gap: 8px;
+}
+
+.info-panel__hint {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  line-height: 1.6;
+}
+
+.info-panel__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.info-panel__label {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  font-weight: 500;
+}
+
+.info-panel__input,
+.info-panel__textarea {
+  padding: 6px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.15s;
+}
+
+.info-panel__input:focus,
+.info-panel__textarea:focus {
+  border-color: var(--color-doing);
+}
+
+.info-panel__textarea {
+  resize: vertical;
+  min-height: 60px;
+}
+
+.info-panel__status-group {
+  display: flex;
+  gap: 4px;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 16px;
+  background: #fff;
+  border-bottom: 1px solid var(--color-border);
+  flex-wrap: wrap;
+}
+
+.toolbar__group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.toolbar__label {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  margin-right: 4px;
+}
+
+.btn {
+  padding: 4px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  background: #fff;
+  cursor: pointer;
+  font-size: 12px;
+  font-family: inherit;
+  transition: all 0.15s;
+  color: var(--color-text);
+}
+
+.btn:hover:not(:disabled) {
+  border-color: var(--color-doing);
+  color: var(--color-doing);
+}
+
+.btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.btn--active {
+  background: var(--color-doing);
+  border-color: var(--color-doing);
+  color: #fff;
+}
+
+.btn--danger {
+  border-color: var(--color-focus);
+  color: var(--color-focus);
+}
+
+.btn--danger.btn--active {
+  background: var(--color-focus);
+  color: #fff;
+}
+
+.btn--sm {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+.btn--block {
+  width: 100%;
+}
+
+/* 依赖边交互 */
+.react-flow__edge {
+  cursor: pointer;
+}
+
+.react-flow__edge:hover .dep-edge--selected,
+.react-flow__edge:hover path[stroke="#bfbfbf"] {
+  stroke: #69b1ff;
+}
+
+.react-flow__edge.selected .dep-edge--selected {
+  stroke: #1890ff;
+  stroke-width: 3;
+}

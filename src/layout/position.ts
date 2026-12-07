@@ -133,7 +133,8 @@ export function minimizeCrossingsInCell(
   edges: DepEdge[],
   measures: Map<string, NodeMeasure>,
 ): CellLayoutResult {
-  const sortedDepths = [...depthMap.keys()].sort((a, b) => a - b);
+  // depth 降序：depth 大（前驱方向）在左，depth 小（后继方向）在右
+  const sortedDepths = [...depthMap.keys()].sort((a, b) => b - a);
 
   // 单列或无列，直接返回 deadline + intraLayerOrder 排序，yOffset 累加
   if (sortedDepths.length === 0) return { columns: new Map(), columnHeights: new Map() };
@@ -202,7 +203,7 @@ export function minimizeCrossingsInCell(
     }
   }
 
-  const allDepths = [...columns.keys()].sort((a, b) => a - b);
+  const allDepths = [...columns.keys()].sort((a, b) => b - a);
 
   // 2. 初始排序：真实节点按 deadline + intraLayerOrder，dummy 排末尾
   for (const depth of allDepths) {
@@ -376,9 +377,9 @@ export function layoutGraph(
     const cellX = cellXOffset(cellIdx, cellWidths);
     const cellWidth = cellWidths[cellIdx] ?? LAYOUT_METRICS.equalCellWidth;
 
-    // 格内按 depth 分列：depth 0 在最左列，depth 递增向右
+    // 格内按 depth 分列：depth 大（前驱方向）在最左列，depth 递减向右
     // 每列宽度 = 该 depth 节点最大宽度（等宽模式下用 cell 宽度均分）
-    const sortedDepths = [...depthMap.keys()].sort((a, b) => a - b);
+    const sortedDepths = [...depthMap.keys()].sort((a, b) => b - a);
     const columnCount = sortedDepths.length;
 
     // 格内 barycenter 交叉最小化（Sugiyama + dummy 节点）

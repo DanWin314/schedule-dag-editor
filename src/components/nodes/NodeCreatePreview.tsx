@@ -83,14 +83,15 @@ export const NodeCreatePreview = memo(function NodeCreatePreview({
 
     // 预览节点 depth 是否已在 cell 内
     const depthExists = cellDepths.has(newDepth);
-    const sortedDepths = [...cellDepths].sort((a, b) => a - b);
-    // 预览节点所在列序号：已有 depths 中 < newDepth 的数量（depth 升序排列后的位置）
+    // depth 降序：depth 大（前驱方向）在左，depth 小（后继方向）在右
+    const sortedDepths = [...cellDepths].sort((a, b) => b - a);
+    // 预览节点所在列序号：已有 depths 中 > newDepth 的数量（depth 大在左，列序号从左起算）
     let columnIndex = 0;
     for (const d of sortedDepths) {
-      if (d < newDepth) columnIndex++;
+      if (d > newDepth) columnIndex++;
       else break;
     }
-    // 如果 newDepth 已存在，列序号就是它在 sortedDepths 中的位置
+    // 如果 newDepth 已存在，列序号就是它在 sortedDepths（降序）中的位置
     if (depthExists) {
       columnIndex = sortedDepths.indexOf(newDepth);
     }

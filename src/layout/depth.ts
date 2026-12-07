@@ -15,9 +15,23 @@ export function buildAdjacencyMaps(tasks: Task[], edges: DepEdge[]) {
   return { predecessors, successors };
 }
 
+/**
+ * 计算每个节点的 depth（分层序号）。
+ *
+ * 语义：depth = 到汇点（无后继节点）的最长路径长度。叶子节点 depth=0，
+ * 前驱节点 depth = max(后继 depth) + 1。
+ *
+ * 与「最长前驱路径」（根=0，后继递增）相反。这样让有共同后继的节点尽量同列，
+ * 例如 a→b→c, d→c：c=0(叶子), b=1, d=1, a=2 → b 和 d 同列。
+ *
+ * X 排布按 depth 降序（depth 大=前驱方向在左，depth 小=后继方向在右），
+ * 保持「前驱在左、后继在右」的视觉方向不变。
+ *
+ * 环不影响计算（visiting 防死循环，遇环返回 0）。
+ */
 export function computeDepths(tasks: Task[], edges: DepEdge[]): Map<string, number> {
   const depths = new Map<string, number>();
-  const { predecessors } = buildAdjacencyMaps(tasks, edges);
+  const { successors } = buildAdjacencyMaps(tasks, edges);
 
   const visiting = new Set<string>();
   const memo = new Map<string, number>();
@@ -28,13 +42,13 @@ export function computeDepths(tasks: Task[], edges: DepEdge[]): Map<string, numb
       return 0;
     }
     visiting.add(id);
-    const preds = predecessors.get(id) ?? [];
-    let maxPredDepth = -1;
-    for (const p of preds) {
-      const pd = depthOf(p);
-      if (pd > maxPredDepth) maxPredDepth = pd;
+    const succs = successors.get(id) ?? [];
+    let maxSuccDepth = -1;
+    for (const s of succs) {
+      const sd = depthOf(s);
+      if (sd > maxSuccDepth) maxSuccDepth = sd;
     }
-    const result = maxPredDepth + 1;
+    const result = maxSuccDepth + 1;
     visiting.delete(id);
     memo.set(id, result);
     return result;

@@ -44,8 +44,9 @@ describe('editor public API', () => {
     const a = editor.addTask({ content: 'a', deadline: '2026-01-01' });
     const b = editor.addTask({ content: 'b', deadline: '2026-01-02' });
     editor.addEdge(a, b);
-    expect(editor.getByDepth(0)).toContain(a);
-    expect(editor.getByDepth(1)).toContain(b);
+    // depth = 最长后继路径：b=0（叶子），a=1（b 的前驱）
+    expect(editor.getByDepth(0)).toContain(b);
+    expect(editor.getByDepth(1)).toContain(a);
   });
 
   it('事件订阅: task:add 触发', () => {

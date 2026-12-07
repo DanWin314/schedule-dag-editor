@@ -93,6 +93,15 @@ function recordHistory(set: (fn: (s: GraphState) => Partial<GraphState>) => void
   set((s) => ({ past: [...s.past, snap].slice(-100), future: [] }));
 }
 
+// 新日程默认标题的全局递增计数器（仅内存，不持久化）。
+// 每次新建 +1，删除不影响，页面刷新重置为 1。
+let newNodeCounter = 0;
+
+function nextDefaultContent(): string {
+  newNodeCounter += 1;
+  return `新日程${newNodeCounter}`;
+}
+
 export const useGraphStore = create<GraphState>((set, get) => ({
   tasks: [],
   edges: [],
@@ -111,7 +120,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     const defaultDeadline = now.toISOString();
     const newTask: Task = {
       id,
-      content: task?.content ?? '新日程',
+      content: task?.content ?? nextDefaultContent(),
       type: task?.type ?? 'default',
       deadline: task?.deadline ?? defaultDeadline,
       status: task?.status ?? 'todo',

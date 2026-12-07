@@ -13,36 +13,37 @@ function makeEdge(id: string, source: string, target: string): DepEdge {
 const CONFIG: GraphConfig = { granularity: 'day', granularityLayoutMode: 'equal', colorMode: 'progress' };
 
 describe('computeDepths', () => {
-  it('单链 a->b->c 深度 0,1,2', () => {
+  // depth = 最长后继路径长度（叶子=0，前驱递增）
+  it('单链 a->b->c 深度 c=0,b=1,a=2', () => {
     const tasks = [makeTask('a', '2026-01-01'), makeTask('b', '2026-01-02'), makeTask('c', '2026-01-03')];
     const edges = [makeEdge('e1', 'a', 'b'), makeEdge('e2', 'b', 'c')];
     const depths = computeDepths(tasks, edges);
-    expect(depths.get('a')).toBe(0);
+    expect(depths.get('a')).toBe(2);
     expect(depths.get('b')).toBe(1);
-    expect(depths.get('c')).toBe(2);
+    expect(depths.get('c')).toBe(0);
   });
 
-  it('分叉 a->b, a->c 深度 b=c=1', () => {
+  it('分叉 a->b, a->c 深度 b=c=0,a=1', () => {
     const tasks = [makeTask('a', '2026-01-01'), makeTask('b', '2026-01-02'), makeTask('c', '2026-01-02')];
     const edges = [makeEdge('e1', 'a', 'b'), makeEdge('e2', 'a', 'c')];
     const depths = computeDepths(tasks, edges);
-    expect(depths.get('a')).toBe(0);
-    expect(depths.get('b')).toBe(1);
-    expect(depths.get('c')).toBe(1);
+    expect(depths.get('a')).toBe(1);
+    expect(depths.get('b')).toBe(0);
+    expect(depths.get('c')).toBe(0);
   });
 
-  it('汇聚 a->c, b->c 取最长路径 c=1', () => {
+  it('汇聚 a->c, b->c 取最长路径 c=0', () => {
     const tasks = [makeTask('a', '2026-01-01'), makeTask('b', '2026-01-01'), makeTask('c', '2026-01-02')];
     const edges = [makeEdge('e1', 'a', 'c'), makeEdge('e2', 'b', 'c')];
     const depths = computeDepths(tasks, edges);
-    expect(depths.get('c')).toBe(1);
+    expect(depths.get('c')).toBe(0);
   });
 
-  it('多前驱跨层 a->b->c, a->c 取最长 c=2', () => {
+  it('多前驱跨层 a->b->c, a->c 取最长 a=2', () => {
     const tasks = [makeTask('a', '2026-01-01'), makeTask('b', '2026-01-02'), makeTask('c', '2026-01-03')];
     const edges = [makeEdge('e1', 'a', 'b'), makeEdge('e2', 'b', 'c'), makeEdge('e3', 'a', 'c')];
     const depths = computeDepths(tasks, edges);
-    expect(depths.get('c')).toBe(2);
+    expect(depths.get('a')).toBe(2);
   });
 
   it('环不影响深度计算（防死循环）', () => {
@@ -254,6 +255,7 @@ describe('minimizeCrossingsInCell (Sugiyama barycenter + dummy)', () => {
   it('初始 d 在 a 上方时 barycenter 仍能让 d→c 避开 b', () => {
     // 通过 intraLayerOrder 让初始 d 在 a 上方，验证 barycenter 仍能让 d→c 避开 b
     // barycenter 策略：让 dummy（d→c 在列1 的虚拟点）对齐 d，与 b 不同 Y，d→c 边避开 b
+    // depth 反转后（barycenter 从 depth 大=前驱方向开始），d 移到 a 下方，dummy 在 b 下方对齐 d
     const tasks = [
       { ...makeTask('a', '2026-01-01T10:00:00'), intraLayerOrder: 1 },
       { ...makeTask('b', '2026-01-01T10:00:00'), intraLayerOrder: 0 },
@@ -269,12 +271,12 @@ describe('minimizeCrossingsInCell (Sugiyama barycenter + dummy)', () => {
     const yD = result.positions.get('d')!.y;
     const yB = result.positions.get('b')!.y;
     const yA = result.positions.get('a')!.y;
-    // d 和 b 不在同一 Y（barycenter 让 dummy 对齐 d 占位，b 在 dummy 下方，d→c 边避开 b 的 handle）
+    // d 和 b 不在同一 Y（barycenter 让 dummy 对齐 d 占位，b 在 dummy 另一侧，d→c 边避开 b 的 handle）
     expect(yD).not.toBe(yB);
-    // d 在 a 上方（初始顺序保持，barycenter 让 dummy 在 b 上方对齐 d）
-    expect(yD).toBeLessThan(yA);
-    // b 在 d 下方（dummy 占位让 b 下移）
-    expect(yB).toBeGreaterThan(yD);
+    // depth 反转后 d 移到 a 下方（barycenter 方向反转）
+    expect(yD).toBeGreaterThan(yA);
+    // b 在 d 上方（dummy 占位让 b 上移，d→c 边从下方出发避开 b）
+    expect(yB).toBeLessThan(yD);
   });
 
   it('居中对齐：各列垂直居中（单列高、多列短时短列居中）', () => {

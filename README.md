@@ -34,7 +34,11 @@
 
 ### 1.4 深度（Depth）
 
-`computeDepths(tasks, edges)`：每个节点的深度 = 最长前驱路径长度。根节点 depth=0，每多一层前驱深度 +1。深度用于格内分列。
+`computeDepths(tasks, edges)`：每个节点的深度 = **到汇点（无后继节点）的最长路径长度**（即最长后继路径）。叶子节点（无后继）depth=0，前驱节点 depth = max(后继 depth) + 1。
+
+与「最长前驱路径」（根=0，后继递增）相反。这样让有共同后继的节点尽量同列，例如 `a→b→c, d→c`：c=0(叶子), b=1, d=1, a=2 → **b 和 d 同列**。
+
+深度用于格内分列：同一 depth 的节点在同一列，X 排布按 depth 降序（depth 大=前驱方向在最左，depth 小=后继方向在最右），保持「前驱在左、后继在右」的视觉方向不变。
 
 ---
 
@@ -87,14 +91,14 @@ src/
 
 ```
 1. measureNodes(tasks)         # 按字符宽 × 行数估算节点宽高
-2. computeDepths(tasks, edges) # 拓扑排序 + DP 算每个节点深度
+2. computeDepths(tasks, edges) # 拓扑排序 + DP 算每个节点深度（最长后继路径，叶子=0）
 3. getOriginDate(deadlines)   # 取最早 deadline 当天作为 origin
 4. buildGridCells(origin, g, count)  # 生成连续格（count = max(最大 cellIndex+1, 7)）
 5. computeCellWidths(...)      # 等宽模式固定 200；fitContent 模式 = 格内各 depth 列宽之和 + gap + padding + 边走线
 6. 格内分列布局：
    - 按格分桶：task → (cellIndex, depth)
    - 格内 barycenter 交叉最小化（minimizeCrossingsInCell，见 §3.4）：返回每列节点的优化顺序 + yOffset + 各列总高度（含 dummy 占位）
-   - 格内按 depth 分列：depth 0 最左列，depth 递增向右
+   - 格内按 depth 分列：depth 大（前驱方向）在最左列，depth 递减向右
    - 居中对齐：各列总高度不同时，短的列垂直居中（centerOffset = (maxColumnHeight - thisColumnHeight)/2）
    - 用 barycenter 返回的 yOffset + centerOffset 设节点 Y（dummy 占 Y 空间但不渲染）
    - 节点在列内水平居中
@@ -111,10 +115,12 @@ src/
 ┌─────┐  │     │
 │  c  │  └─────┘
 └─────┘
-  depth0  depth1
+ depth1  depth0
 ```
 
-a/c 在最左列（depth 0）纵向堆叠，b 在右列（depth 1）垂直居中于 a/c 列。
+a/c 在左列（depth 1，b 的前驱）纵向堆叠，b 在右列（depth 0，叶子）垂直居中于 a/c 列。
+
+> depth = 最长后继路径长度：b=0（无后继），a/c=1（b 的前驱）。X 排布按 depth 降序（depth 大在左）。
 
 ### 3.3 reflowSubtree
 
@@ -124,7 +130,7 @@ a/c 在最左列（depth 0）纵向堆叠，b 在右列（depth 1）垂直居中
 
 **Sugiyama 启发式 + 跨层边 dummy 节点**，解决同列内边交叉与边经过其他节点 handle 的视觉冲突。
 
-**问题场景**：a→b→c, d→c，d 与 a 同列（depth 0）。若 d 在 a 上方，d→c 边经过 b 的右 handle，视觉上像 d→b 连边，且 d→c 与 b→c 重合。
+**问题场景**：a→b→c, d→c，d 与 a 同列（都是 c 的前驱，depth 相同）。若 d 在 a 上方，d→c 边经过 b 的右 handle，视觉上像 d→b 连边，且 d→c 与 b→c 重合。
 
 **算法**：
 1. **跨层边插 dummy**：边 source depth i, target depth j, |i-j|>1 时，在中间列插入 dummy 节点（Sugiyama 标准做法，让 barycenter 对跨层边有效）。dummy 高度 = nodeMinHeight/2，占位让 barycenter 可区分。
@@ -469,7 +475,7 @@ npm run build     # tsc -b && vite build
 
 ### 12.4 格内按 depth 分列（非分行）+ 居中对齐
 
-同格内有依赖关系的节点按 depth 分列：depth 0 最左列，depth 递增向右。同列多节点纵向堆叠。各列垂直居中对齐（短的列居中于最长列），而非顶部对齐。
+同格内有依赖关系的节点按 depth 分列：depth 大（前驱方向）在最左列，depth 递减向右。同列多节点纵向堆叠。各列垂直居中对齐（短的列居中于最长列），而非顶部对齐。
 
 ### 12.5 handle 设 id 修复临时连线起点
 

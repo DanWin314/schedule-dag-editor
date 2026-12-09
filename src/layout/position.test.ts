@@ -170,6 +170,105 @@ describe('layoutGraph', () => {
   });
 });
 
+describe('equal 模式格宽（参照 fitContent 的内容宽度）', () => {
+  type Box = { id: string; left: number; right: number; top: number; bottom: number };
+
+  function boxes(tasks: Task[], result: ReturnType<typeof layoutGraph>): Box[] {
+    const measureMap = new Map(measureNodes(tasks).map((m) => [m.id, m]));
+    return tasks.map((t) => {
+      const p = result.positions.get(t.id)!;
+      const m = measureMap.get(t.id)!;
+      return { id: t.id, left: p.x, right: p.x + m.width, top: p.y, bottom: p.y + m.height };
+    });
+  }
+
+  function findOverlaps(tasks: Task[], result: ReturnType<typeof layoutGraph>) {
+    const bs = boxes(tasks, result);
+    const overlaps: string[] = [];
+    for (let i = 0; i < bs.length; i++) {
+      for (let j = i + 1; j < bs.length; j++) {
+        const a = bs[i];
+        const b = bs[j];
+        const ox = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+        const oy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+        if (ox > 0 && oy > 0) overlaps.push(`${a.id}/${b.id}`);
+      }
+    }
+    return overlaps;
+  }
+
+  it('同格 3 列（a→b→c 同一天）不再重叠，格宽与 fitContent 一致', () => {
+    const tasks = [
+      makeTask('a', '2026-01-01T10:00:00'),
+      makeTask('b', '2026-01-01T10:00:00'),
+      makeTask('c', '2026-01-01T10:00:00'),
+    ];
+    const edges = [makeEdge('e1', 'a', 'b'), makeEdge('e2', 'b', 'c')];
+    const equal = layoutGraph(tasks, edges, CONFIG);
+    const fit = layoutGraph(tasks, edges, { ...CONFIG, granularityLayoutMode: 'fitContent' });
+
+    expect(findOverlaps(tasks, equal)).toEqual([]);
+    // 等宽 = 所有格统一，且等于 fitContent 计算出所需的最大宽度
+    expect(new Set(equal.grid.cellWidths).size).toBe(1);
+    expect(equal.grid.cellWidths[0]).toBe(Math.max(...fit.grid.cellWidths));
+    expect(equal.grid.cellWidths[0]).toBe(520);
+    // X 仍按 depth 降序：a 最左、c 最右
+    const xa = equal.positions.get('a')!.x;
+    const xb = equal.positions.get('b')!.x;
+    const xc = equal.positions.get('c')!.x;
+    expect(xa).toBeLessThan(xb);
+    expect(xb).toBeLessThan(xc);
+  });
+
+  it('同格 4 列仍不重叠且所有节点在格内', () => {
+    const tasks = ['a', 'b', 'c', 'd'].map((id) => makeTask(id, '2026-01-01T10:00:00'));
+    const edges = [
+      makeEdge('e1', 'a', 'b'),
+      makeEdge('e2', 'b', 'c'),
+      makeEdge('e3', 'c', 'd'),
+    ];
+    const result = layoutGraph(tasks, edges, CONFIG);
+    expect(findOverlaps(tasks, result)).toEqual([]);
+    expect(result.grid.cellWidths[0]).toBe(680);
+    const cellLeft = 40;
+    const cellRight = cellLeft + result.grid.cellWidths[0];
+    for (const b of boxes(tasks, result)) {
+      expect(b.left).toBeGreaterThanOrEqual(cellLeft);
+      expect(b.right).toBeLessThanOrEqual(cellRight);
+    }
+  });
+
+  it('相邻两格各 2 列时跨格不重叠', () => {
+    const tasks = [
+      makeTask('a', '2026-01-01T10:00:00'),
+      makeTask('b', '2026-01-01T18:00:00'),
+      makeTask('c', '2026-01-02T10:00:00'),
+      makeTask('d', '2026-01-02T18:00:00'),
+    ];
+    const edges = [makeEdge('e1', 'a', 'b'), makeEdge('e2', 'c', 'd')];
+    const result = layoutGraph(tasks, edges, CONFIG);
+    expect(findOverlaps(tasks, result)).toEqual([]);
+    expect(result.grid.cellWidths[0]).toBe(360);
+  });
+
+  it('单节点图保留 equalCellWidth 下限 200', () => {
+    const result = layoutGraph([makeTask('a', '2026-01-01')], [], CONFIG);
+    expect(result.grid.cellWidths.every((w) => w === 200)).toBe(true);
+  });
+
+  it('宽内容节点在 equal 模式下格宽随内容增长且节点不出格', () => {
+    const content = '这是一段很长很长的日程内容文本';
+    const tasks = [makeTask('w', '2026-01-01T10:00:00', content)];
+    const equal = layoutGraph(tasks, [], CONFIG);
+    const fit = layoutGraph(tasks, [], { ...CONFIG, granularityLayoutMode: 'fitContent' });
+    expect(equal.grid.cellWidths[0]).toBe(fit.grid.cellWidths[0]);
+    expect(equal.grid.cellWidths[0]).toBeGreaterThan(200);
+    const box = boxes(tasks, equal)[0];
+    expect(box.left).toBeGreaterThanOrEqual(40);
+    expect(box.right).toBeLessThanOrEqual(40 + equal.grid.cellWidths[0]);
+  });
+});
+
 describe('minimizeCrossingsInCell (Sugiyama barycenter + dummy)', () => {
   function makeMeasureMap(tasks: Task[]) {
     const measures = measureNodes(tasks);

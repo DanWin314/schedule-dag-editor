@@ -5,7 +5,7 @@ import { LAYOUT_METRICS } from '../../types';
 import { flowXToCellIndex, cellIndexToDeadline } from '../../layout/coordConvert';
 import { getGranularityStart, getCellLabel } from '../../time/granularity';
 import { computeDepths } from '../../layout/depth';
-import { measureNodes } from '../../layout/position';
+import { measureNodes, computeColumnWidths } from '../../layout/position';
 
 interface NodeCreatePreviewProps {
   grid: GridGeometry;
@@ -71,51 +71,39 @@ export const NodeCreatePreview = memo(function NodeCreatePreview({
     const parentDepth = depths.get(parentId) ?? 0;
     const newDepth = parentDepth + 1;
 
-    // 该 cell 内已有 depths 集合
-    const cellDepths = new Set<number>();
+    // 该 cell 内各 depth 的节点最大宽度（与 layoutGraph 的列宽计算保持一致）
+    const measures = new Map(measureNodes(tasks).map((m) => [m.id, m]));
+    const cellColumnWidths = new Map<number, number>();
     for (const t of tasks) {
       // 用 cellIndex 反查（deadline → cellIndex 要用 grid cells，这里用近似：遍历 grid.cells 找 t.deadline 落在哪个 cell）
       const tCell = findCellIndexByDeadline(t.deadline, grid);
-      if (tCell === cellIndex) {
-        cellDepths.add(depths.get(t.id) ?? 0);
-      }
+      if (tCell !== cellIndex) continue;
+      const d = depths.get(t.id) ?? 0;
+      const w = measures.get(t.id)?.width ?? LAYOUT_METRICS.nodeMinWidth;
+      if (w > (cellColumnWidths.get(d) ?? 0)) cellColumnWidths.set(d, w);
     }
 
-    // 预览节点 depth 是否已在 cell 内
-    const depthExists = cellDepths.has(newDepth);
-    // depth 降序：depth 大（前驱方向）在左，depth 小（后继方向）在右
-    const sortedDepths = [...cellDepths].sort((a, b) => b - a);
-    // 预览节点所在列序号：已有 depths 中 > newDepth 的数量（depth 大在左，列序号从左起算）
-    let columnIndex = 0;
+    // 预览节点会落在 newDepth 列；按 placeholder "新节点" 估算其宽度
+    const placeholderMeasure = measureNodes([{ id: '__preview__', content: '新节点', type: '', deadline: '', status: 'todo' }])[0];
+    const placeholderWidth = placeholderMeasure.width;
+    cellColumnWidths.set(newDepth, Math.max(cellColumnWidths.get(newDepth) ?? 0, placeholderWidth));
+
+    // 列宽与 layoutGraph 完全一致：fitContent = 内容宽；equal = 内容宽 + 均分剩余空间
+    const columnWidths = computeColumnWidths(
+      cellColumnWidths,
+      cellWidth,
+      config.granularityLayoutMode,
+    );
+
+    // X 排布按 depth 降序（depth 大在前驱方向、在左）：累加 newDepth 左侧各列宽度
+    const sortedDepths = [...cellColumnWidths.keys()].sort((a, b) => b - a);
+    let nodeX = cellX + LAYOUT_METRICS.cellPadding;
     for (const d of sortedDepths) {
-      if (d > newDepth) columnIndex++;
-      else break;
+      if (d === newDepth) break;
+      nodeX += (columnWidths.get(d) ?? placeholderWidth) + LAYOUT_METRICS.intraLayerGap;
     }
-    // 如果 newDepth 已存在，列序号就是它在 sortedDepths（降序）中的位置
-    if (depthExists) {
-      columnIndex = sortedDepths.indexOf(newDepth);
-    }
-
-    // 列数：已有 depths 数 + (新 depth 不存在则 +1)
-    const columnCount = depthExists ? sortedDepths.length : sortedDepths.length + 1;
-
-    // 列宽
-    let columnWidth: number;
-    if (config.granularityLayoutMode === 'equal') {
-      const availWidth = cellWidth - LAYOUT_METRICS.cellPadding * 2 - LAYOUT_METRICS.intraLayerGap * (columnCount - 1);
-      columnWidth = availWidth / columnCount;
-    } else {
-      // fitContent: 列宽 = 预览节点自身宽度（用 placeholder "新节点" 估算）
-      const placeholderMeasure = measureNodes([{ id: '__preview__', content: '新节点', type: '', deadline: '', status: 'todo' }])[0];
-      columnWidth = placeholderMeasure.width;
-    }
-
-    // 预览节点在 cell 内的 X：列起始 = cellX + padding + columnIndex * (列宽 + gap)
-    const nodeX = cellX + LAYOUT_METRICS.cellPadding + columnIndex * (columnWidth + LAYOUT_METRICS.intraLayerGap);
+    const columnWidth = columnWidths.get(newDepth) ?? placeholderWidth;
     // 节点居中于列
-    const placeholderWidth = config.granularityLayoutMode === 'equal'
-      ? Math.min(columnWidth, LAYOUT_METRICS.nodeMinWidth)
-      : columnWidth;
     const nodeCenteredX = nodeX + (columnWidth - placeholderWidth) / 2;
 
     // 预览节点 Y：同格 baseY（同格不分 Y 行）

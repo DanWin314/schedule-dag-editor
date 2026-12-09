@@ -44,10 +44,6 @@ export function computeCellWidths(
   depths: Map<string, number>,
   origin: Date,
 ): number[] {
-  if (config.granularityLayoutMode === 'equal') {
-    return cells.map(() => LAYOUT_METRICS.equalCellWidth);
-  }
-
   const measureMap = new Map(measures.map((m) => [m.id, m]));
   // 每格按 depth 分列，每列宽度 = 该列节点最大宽度
   // 格宽 = 各列宽度之和 + 列间 gap + padding
@@ -64,21 +60,58 @@ export function computeCellWidths(
     if (measure.width > cur) colMap.set(depth, measure.width);
   }
 
-  return cells.map((_, i) => {
+  // 每格「内容所需宽度」：各列宽之和 + 列间 gap + 左右 padding + 边走线预留
+  const contentWidths = cells.map((_, i) => {
     const colMap = cellColumnWidths.get(i);
     if (!colMap || colMap.size === 0) return LAYOUT_METRICS.emptyCellMinWidth;
     let total = 0;
-    let colCount = 0;
-    for (const w of colMap.values()) {
-      total += w;
-      colCount++;
-    }
-    // 列间 gap + padding + 边走线预留
+    for (const w of colMap.values()) total += w;
     return total
-      + (colCount - 1) * LAYOUT_METRICS.intraLayerGap
+      + (colMap.size - 1) * LAYOUT_METRICS.intraLayerGap
       + LAYOUT_METRICS.edgeLaneReserved
       + LAYOUT_METRICS.cellPadding * 2;
   });
+
+  // equal：所有格统一取「全图内容所需宽度的最大值」与 equalCellWidth 的较大者。
+  // 宽度公式与 fitContent 完全一致（见上），区别只是把最大值应用到每一格，
+  // 保证最拥挤的格也能容纳其节点，不再因固定 200 导致列宽小于节点宽度而互相重叠。
+  if (config.granularityLayoutMode === 'equal') {
+    const equalWidth = Math.max(LAYOUT_METRICS.equalCellWidth, ...contentWidths);
+    return cells.map(() => equalWidth);
+  }
+  return contentWidths;
+}
+
+/**
+ * 计算格内各 depth 列的最终列宽。
+ *
+ * - fitContent：列宽 = 该列节点最大宽度。
+ * - equal：列宽仍以内容宽度为基准，把「统一格宽 − 内容总宽（含 padding/gap/走线通道）」
+ *   的剩余空间均分给各列。这样较空的格不会重新压缩列宽，节点宽度始终 ≤ 列宽。
+ */
+export function computeColumnWidths(
+  columnContentWidths: Map<number, number>,
+  cellWidth: number,
+  mode: GraphConfig['granularityLayoutMode'],
+): Map<number, number> {
+  if (mode !== 'equal') return new Map(columnContentWidths);
+
+  const result = new Map<number, number>();
+  const widths = [...columnContentWidths.values()];
+  if (widths.length === 0) return result;
+
+  let contentTotal = 0;
+  for (const w of widths) contentTotal += w;
+  const fixed = LAYOUT_METRICS.cellPadding * 2
+    + LAYOUT_METRICS.edgeLaneReserved
+    + (widths.length - 1) * LAYOUT_METRICS.intraLayerGap;
+  const extra = Math.max(0, cellWidth - fixed - contentTotal);
+  const extraPerColumn = extra / widths.length;
+
+  for (const [depth, width] of columnContentWidths) {
+    result.set(depth, width + extraPerColumn);
+  }
+  return result;
 }
 
 function cellXOffset(cellIndex: number, cellWidths: number[]): number {
@@ -499,16 +532,31 @@ export function layoutGraph(
     const cellWidth = cellWidths[cellIdx] ?? LAYOUT_METRICS.equalCellWidth;
 
     // 格内按 depth 分列：depth 大（前驱方向）在最左列，depth 递减向右
-    // 每列宽度 = 该 depth 节点最大宽度（等宽模式下用 cell 宽度均分）
+    // 每列宽度 = 该 depth 节点最大宽度（equal 模式在此基础上均分剩余空间，见 computeColumnWidths）
     const sortedDepths = [...depthMap.keys()].sort((a, b) => b - a);
-    const columnCount = sortedDepths.length;
 
     // 格内 barycenter 交叉最小化 + 坐标分配（Sugiyama + dummy 节点）
     // 返回每列节点的优化顺序 + 绝对 Y（barycenter 驱动，含 dummy 占位）
     const { columns: optimizedDepthMap } = minimizeCrossingsInCell(depthMap, edges, measureMap);
 
-    // 等宽模式：列宽 = (cellWidth - padding*2 - gap*(列数-1)) / 列数
-    // fitContent 模式：列宽 = 该列节点最大宽度（已在 computeCellWidths 中计入 cell 宽度）
+    // 先按内容算出各列宽度，再按模式分配最终列宽：
+    // - fitContent：列宽 = 该列节点最大宽度（已在 computeCellWidths 中计入 cell 宽度）
+    // - equal：内容宽度 + 均分的剩余空间（格宽为全图统一值，保证列宽不小于节点宽度）
+    const columnContentWidths = new Map<number, number>();
+    for (const depth of sortedDepths) {
+      let maxWidth = 0;
+      for (const { task } of optimizedDepthMap.get(depth) ?? []) {
+        const w = measureMap.get(task.id)?.width ?? LAYOUT_METRICS.nodeMinWidth;
+        if (w > maxWidth) maxWidth = w;
+      }
+      columnContentWidths.set(depth, maxWidth);
+    }
+    const columnWidths = computeColumnWidths(
+      columnContentWidths,
+      cellWidth,
+      config.granularityLayoutMode,
+    );
+
     let columnX = cellX + LAYOUT_METRICS.cellPadding;
 
     // 居中对齐在 minimizeCrossingsInCell 内完成（各列整体居中 + barycenter 相对位置保留）
@@ -518,21 +566,7 @@ export function layoutGraph(
     for (const depth of sortedDepths) {
       const nodesAtDepth = optimizedDepthMap.get(depth) ?? [];
       // 顺序与 y 已由 minimizeCrossingsInCell 坐标分配决定（barycenter 驱动，含 dummy 占位）
-
-      // 该列宽度
-      let columnWidth: number;
-      if (config.granularityLayoutMode === 'equal') {
-        const availWidth = cellWidth - LAYOUT_METRICS.cellPadding * 2 - LAYOUT_METRICS.intraLayerGap * (columnCount - 1);
-        columnWidth = availWidth / columnCount;
-      } else {
-        // fitContent: 列宽 = 该列节点最大宽度
-        columnWidth = 0;
-        for (const { task } of nodesAtDepth) {
-          const m = measureMap.get(task.id);
-          const w = m?.width ?? LAYOUT_METRICS.nodeMinWidth;
-          if (w > columnWidth) columnWidth = w;
-        }
-      }
+      const columnWidth = columnWidths.get(depth) ?? LAYOUT_METRICS.nodeMinWidth;
 
       for (const { task, y } of nodesAtDepth) {
         const measure = measureMap.get(task.id);

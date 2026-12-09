@@ -103,8 +103,9 @@ describe('layoutGraph', () => {
     expect(yA).toBeLessThan(yB);
   });
 
-  it('同格内有依赖关系的节点按 depth 分列（a→b, c→b 同格，ac 同列，b 在右列居中）', () => {
-    // a→b, c→b，abc ddl 相同（同格）。a/c depth=0 在最左列，b depth=1 在右列。
+  it('同格内有依赖关系的节点按 depth 分列（a→b, c→b 同格，ac 同列，b 靠近前驱）', () => {
+    // a→b, c→b，abc ddl 相同（同格）。depth 反转后 a/c depth=1（b 前驱），b depth=0（叶子）。
+    // a/c 同列，b 在右列。barycenter 坐标分配让 b 靠近前驱（desired Y = (a.y+c.y)/2）。
     const tasks = [
       makeTask('a', '2026-01-01T10:00:00'),
       makeTask('b', '2026-01-01T10:00:00'),
@@ -115,16 +116,15 @@ describe('layoutGraph', () => {
     const xA = result.positions.get('a')!.x;
     const xB = result.positions.get('b')!.x;
     const xC = result.positions.get('c')!.x;
-    // a/c 同列（depth 0），b 在右列（depth 1）
+    // a/c 同列（depth 1），b 在右列（depth 0）
     expect(xA).toBeCloseTo(xC, 0);
     expect(xB).toBeGreaterThan(xA);
-    // 居中对齐：b 列（单节点）在 a/c 列（两节点）垂直居中
-    // a.y < b.y < c.y（b 在 a 和 c 之间）
+    // barycenter 坐标分配：b 的 desired Y = (a.y+c.y)/2，b 在 a/c 范围内（靠近前驱，非严格居中）
     const yA = result.positions.get('a')!.y;
     const yB = result.positions.get('b')!.y;
     const yC = result.positions.get('c')!.y;
-    expect(yB).toBeGreaterThan(yA);
-    expect(yB).toBeLessThan(yC);
+    expect(yB).toBeGreaterThanOrEqual(yA);
+    expect(yB).toBeLessThanOrEqual(yC);
   });
 
   it('同格内多层依赖按 depth 分列（a→b→c 同格，a/b/c 各占一列）', () => {
@@ -279,8 +279,8 @@ describe('minimizeCrossingsInCell (Sugiyama barycenter + dummy)', () => {
     expect(yB).toBeLessThan(yD);
   });
 
-  it('居中对齐：各列垂直居中（单列高、多列短时短列居中）', () => {
-    // 列0 两个节点（高），列1 一个节点（短）。居中后列1 节点 Y 在列0 两节点中间。
+  it('barycenter 坐标分配：单列短节点靠近前驱（非严格居中）', () => {
+    // 列0 两个节点（a,c 是 b 前驱），列1 一个节点（b）。b 的 desired Y = (a.y+c.y)/2，靠近前驱。
     const tasks = [
       makeTask('a', '2026-01-01T10:00:00'),
       makeTask('c', '2026-01-01T10:00:00'),
@@ -291,10 +291,9 @@ describe('minimizeCrossingsInCell (Sugiyama barycenter + dummy)', () => {
     const yA = result.positions.get('a')!.y;
     const yC = result.positions.get('c')!.y;
     const yB = result.positions.get('b')!.y;
-    // 列0（a,c 两节点）总高度 > 列1（b 一节点）。居中后 b 在列0 中间附近
-    // b.Y 应在 a.Y 和 c.Y 之间（居中）
-    expect(yB).toBeGreaterThan(yA);
-    expect(yB).toBeLessThan(yC);
+    // b 的 desired Y = (a.y+c.y)/2，在 a/c 范围内（barycenter 驱动，非旧版严格居中）
+    expect(yB).toBeGreaterThanOrEqual(yA);
+    expect(yB).toBeLessThanOrEqual(yC);
   });
 });
 

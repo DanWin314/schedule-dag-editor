@@ -118,13 +118,14 @@ function cellXOffset(cellIndex: number, cellWidths: number[]): number {
  */
 export interface PositionedTask {
   task: Task;
-  yOffset: number;
+  /** 绝对 Y 坐标（相对列起点 baseY，已含重叠消除，barycenter 驱动） */
+  y: number;
 }
 
 export interface CellLayoutResult {
-  /** 每列节点 + yOffset（相对列起点，含 dummy 占位） */
+  /** 每列节点 + 绝对 Y（相对列起点） */
   columns: Map<number, PositionedTask[]>;
-  /** 每列总高度（含 dummy 占位，用于居中对齐计算） */
+  /** 每列总高度（含 dummy 占位，用于跨列对齐参考） */
   columnHeights: Map<number, number>;
 }
 
@@ -136,7 +137,7 @@ export function minimizeCrossingsInCell(
   // depth 降序：depth 大（前驱方向）在左，depth 小（后继方向）在右
   const sortedDepths = [...depthMap.keys()].sort((a, b) => b - a);
 
-  // 单列或无列，直接返回 deadline + intraLayerOrder 排序，yOffset 累加
+  // 单列或无列，直接返回 deadline + intraLayerOrder 排序，y 累加（无重叠消除需求，单列直接累加）
   if (sortedDepths.length === 0) return { columns: new Map(), columnHeights: new Map() };
   if (sortedDepths.length === 1) {
     const nodes = [...(depthMap.get(sortedDepths[0]) ?? [])];
@@ -147,13 +148,13 @@ export function minimizeCrossingsInCell(
       return (a.intraLayerOrder ?? 0) - (b.intraLayerOrder ?? 0);
     });
     const arr: PositionedTask[] = [];
-    let yOffset = 0;
+    let y = 0;
     let totalHeight = 0;
     for (const task of nodes) {
-      arr.push({ task, yOffset });
+      arr.push({ task, y });
       const h = measures.get(task.id)?.height ?? LAYOUT_METRICS.nodeMinHeight;
-      yOffset += h + LAYOUT_METRICS.intraLayerGap;
-      totalHeight = yOffset;
+      y += h + LAYOUT_METRICS.intraLayerGap;
+      totalHeight = y;
     }
     return {
       columns: new Map([[sortedDepths[0], arr]]),
@@ -249,70 +250,80 @@ export function minimizeCrossingsInCell(
     });
   };
 
-  // 4. barycenter 迭代
-  const ITERATIONS = 6;
-  for (let iter = 0; iter < ITERATIONS; iter++) {
-    const yPositions = computeYPositions();
-
-    // top-down: 按前驱 barycenter
-    for (let i = 0; i < allDepths.length; i++) {
-      const depth = allDepths[i];
-      const col = columns.get(depth)!;
-      const barycenters = new Map<string, number>();
-
-      for (const node of col) {
-        if (isDummy(node)) {
-          // dummy 的前驱 = 关联边的 source
-          const edge = cellEdges.find((e) => e.id === node.edgeId);
-          const predY = edge ? yPositions.get(edge.source) : undefined;
-          barycenters.set(node.id, predY ?? yPositions.get(node.id) ?? 0);
-        } else {
-          const preds = cellEdges.filter((e) => e.target === node.id).map((e) => e.source);
-          const predYs = preds
-            .map((pid) => yPositions.get(pid))
-            .filter((y): y is number => y !== undefined);
-          if (predYs.length > 0) {
-            barycenters.set(node.id, predYs.reduce((s, y) => s + y, 0) / predYs.length);
-          } else {
-            barycenters.set(node.id, yPositions.get(node.id) ?? 0);
-          }
-        }
-      }
-
-      stableSort(col, barycenters);
+  // 4. 锚点列 + barycenter 坐标分配
+  // 算法（Sugiyama 锚点变体，防止 barycenter 迭代把所有节点 Y 拉平）：
+  //   a. 选最满列（节点最多，并列选 depth 中间）作锚点，锚点列 Y 从 0 累加固定
+  //   b. 其他列 desired Y = 邻居 Y 平均（含锚点列固定 Y），坐标分配消除重叠
+  //   c. 迭代只调整非锚点列顺序与 Y，锚点列固定防止发散
+  //   效果：
+  //     - 多分支汇聚（a→b→c, d→c, e→c, f→c）：锚点=b/d/e/f 列，c desired=前驱平均=居中，
+  //       d/e/f 分布在 c 周围（不全堆顶部），a desired=后继 b.y=a 靠近 b
+  //     - 单链 a→b→c→d：每列单节点，锚点任选，其他列 desired 跟随锚点，全对齐（水平）
+  let anchorDepth = allDepths[0];
+  let maxCount = 0;
+  for (const depth of allDepths) {
+    const count = columns.get(depth)!.length;
+    if (count > maxCount) {
+      maxCount = count;
+      anchorDepth = depth;
     }
-
-    // bottom-up: 按后继 barycenter
-    for (let i = allDepths.length - 1; i >= 0; i--) {
-      const depth = allDepths[i];
-      const col = columns.get(depth)!;
-      const barycenters = new Map<string, number>();
-
-      for (const node of col) {
-        if (isDummy(node)) {
-          // dummy 的后继 = 关联边的 target
-          const edge = cellEdges.find((e) => e.id === node.edgeId);
-          const succY = edge ? yPositions.get(edge.target) : undefined;
-          barycenters.set(node.id, succY ?? yPositions.get(node.id) ?? 0);
-        } else {
-          const succs = cellEdges.filter((e) => e.source === node.id).map((e) => e.target);
-          const succYs = succs
-            .map((sid) => yPositions.get(sid))
-            .filter((y): y is number => y !== undefined);
-          if (succYs.length > 0) {
-            barycenters.set(node.id, succYs.reduce((s, y) => s + y, 0) / succYs.length);
-          } else {
-            barycenters.set(node.id, yPositions.get(node.id) ?? 0);
-          }
-        }
-      }
-
-      stableSort(col, barycenters);
+  }
+  // 锚点列 Y 固定（从 0 累加，按当前顺序）
+  const anchorY = new Map<string, number>();
+  {
+    const col = columns.get(anchorDepth)!;
+    let y = 0;
+    for (const node of col) {
+      anchorY.set(node.id, y);
+      const h = isDummy(node)
+        ? node.height
+        : (measures.get(node.id)?.height ?? LAYOUT_METRICS.nodeMinHeight);
+      y += h + LAYOUT_METRICS.intraLayerGap;
     }
   }
 
-  // 5. 最终 Y 位置（含 dummy 占位），返回真实节点 + yOffset + 各列总高度（含 dummy）
-  const finalYPositions = computeYPositions();
+  // 初始 currentY：锚点列用固定 Y，其他列从 0 累加
+  let currentY = computeYPositions();
+  for (const [id, y] of anchorY) currentY.set(id, y);
+
+  const ITERATIONS = 6;
+  for (let iter = 0; iter < ITERATIONS; iter++) {
+    // top-down: 按前驱 barycenter 排序（锚点列跳过）
+    for (let i = 0; i < allDepths.length; i++) {
+      const depth = allDepths[i];
+      if (depth === anchorDepth) continue;
+      const col = columns.get(depth)!;
+      const barycenters = computeBarycenters(col, cellEdges, currentY, 'down');
+      stableSort(col, barycenters);
+    }
+    // bottom-up: 按后继 barycenter 排序（锚点列跳过）
+    for (let i = allDepths.length - 1; i >= 0; i--) {
+      const depth = allDepths[i];
+      if (depth === anchorDepth) continue;
+      const col = columns.get(depth)!;
+      const barycenters = computeBarycenters(col, cellEdges, currentY, 'up');
+      stableSort(col, barycenters);
+    }
+    // 算 desiredY（前驱 barycenter + 后继 barycenter 平均，平衡前后驱对齐）
+    const desiredY = new Map<string, number>();
+    for (const depth of allDepths) {
+      if (depth === anchorDepth) continue;
+      const col = columns.get(depth)!;
+      const bcDown = computeBarycenters(col, cellEdges, currentY, 'down');
+      const bcUp = computeBarycenters(col, cellEdges, currentY, 'up');
+      for (const node of col) {
+        const d = bcDown.get(node.id) ?? 0;
+        const u = bcUp.get(node.id) ?? 0;
+        desiredY.set(node.id, (d + u) / 2);
+      }
+    }
+    // 坐标分配：锚点列固定，其他列按 desiredY 消除重叠
+    currentY = assignCoordinatesAnchored(
+      columns, allDepths, desiredY, measures, anchorDepth, anchorY,
+    );
+  }
+
+  // 5. 最终 Y 位置（锚点列固定 + 其他列 barycenter 对齐）
   const resultColumns = new Map<number, PositionedTask[]>();
   const columnHeights = new Map<number, number>();
   for (const depth of sortedDepths) {
@@ -320,14 +331,14 @@ export function minimizeCrossingsInCell(
     const arr: PositionedTask[] = [];
     let maxYEnd = 0;
     for (const node of col) {
-      const yOffset = finalYPositions.get(node.id) ?? 0;
+      const y = currentY.get(node.id) ?? 0;
       if (isDummy(node)) {
-        const yEnd = yOffset + node.height;
+        const yEnd = y + node.height;
         if (yEnd > maxYEnd) maxYEnd = yEnd;
       } else {
-        arr.push({ task: node, yOffset });
+        arr.push({ task: node, y });
         const h = measures.get(node.id)?.height ?? LAYOUT_METRICS.nodeMinHeight;
-        const yEnd = yOffset + h;
+        const yEnd = y + h;
         if (yEnd > maxYEnd) maxYEnd = yEnd;
       }
     }
@@ -335,6 +346,116 @@ export function minimizeCrossingsInCell(
     columnHeights.set(depth, maxYEnd);
   }
   return { columns: resultColumns, columnHeights };
+}
+
+/**
+ * 计算每节点的 barycenter（邻居 Y 平均值）。
+ * direction='down'：用前驱 Y（top-down，从源到汇）
+ * direction='up'：用后继 Y（bottom-up，从汇到源）
+ * 无邻居的节点用自身 Y。
+ */
+function computeBarycenters(
+  col: CellNode[],
+  cellEdges: DepEdge[],
+  currentY: Map<string, number>,
+  direction: 'down' | 'up',
+): Map<string, number> {
+  const barycenters = new Map<string, number>();
+  for (const node of col) {
+    let neighborIds: string[];
+    if (isDummy(node)) {
+      const edge = cellEdges.find((e) => e.id === node.edgeId);
+      neighborIds = edge
+        ? [direction === 'down' ? edge.source : edge.target]
+        : [];
+    } else {
+      neighborIds = direction === 'down'
+        ? cellEdges.filter((e) => e.target === node.id).map((e) => e.source)
+        : cellEdges.filter((e) => e.source === node.id).map((e) => e.target);
+    }
+    const neighborYs = neighborIds
+      .map((id) => currentY.get(id))
+      .filter((y): y is number => y !== undefined);
+    if (neighborYs.length > 0) {
+      barycenters.set(node.id, neighborYs.reduce((s, y) => s + y, 0) / neighborYs.length);
+    } else {
+      barycenters.set(node.id, currentY.get(node.id) ?? 0);
+    }
+  }
+  return barycenters;
+}
+
+/**
+ * 坐标分配（锚点版）：锚点列直接用固定 Y，其他列按 desired Y 排序 + 消除重叠。
+ * 每节点 desired Y = currentY 中的值（上一轮 barycenter 计算的邻居 Y 平均）。
+ * 非锚点列处理：
+ *   1. 按 desired Y 升序排序
+ *   2. 从上到下：每节点 Y = max(desired Y, 上一节点底部 + gap)
+ *   3. 从下到上：若节点上方有空间，上移靠近 desired Y（不超过 desired，不与上方重叠）
+ *   4. 归一化：首节点 Y < 0 时整列下移
+ * 锚点列固定防止 barycenter 迭代发散（所有节点 Y 互相拉平到顶部）。
+ */
+function assignCoordinatesAnchored(
+  columns: Map<number, CellNode[]>,
+  allDepths: number[],
+  desiredY: Map<string, number>,
+  measures: Map<string, NodeMeasure>,
+  anchorDepth: number,
+  anchorY: Map<string, number>,
+): Map<string, number> {
+  const result = new Map<string, number>();
+  for (const depth of allDepths) {
+    const col = [...(columns.get(depth) ?? [])];
+
+    // 锚点列直接用固定 Y
+    if (depth === anchorDepth) {
+      for (const node of col) {
+        result.set(node.id, anchorY.get(node.id) ?? 0);
+      }
+      continue;
+    }
+
+    col.sort((a, b) => (desiredY.get(a.id) ?? 0) - (desiredY.get(b.id) ?? 0));
+
+    const nodeHeight = (node: CellNode) =>
+      isDummy(node)
+        ? node.height
+        : (measures.get(node.id)?.height ?? LAYOUT_METRICS.nodeMinHeight);
+
+    // 第一遍：从上到下，Y = max(desired, prevBottom + gap)
+    const assigned: { id: string; y: number; h: number }[] = [];
+    let prevBottom = -Infinity;
+    for (const node of col) {
+      const dy = desiredY.get(node.id) ?? 0;
+      const h = nodeHeight(node);
+      const y = Math.max(dy, prevBottom + LAYOUT_METRICS.intraLayerGap);
+      assigned.push({ id: node.id, y, h });
+      prevBottom = y + h;
+    }
+
+    // 第二遍：从下到上，若上方有空间则上移靠近 desired（但不超过 desired，不与上方重叠）
+    for (let i = assigned.length - 2; i >= 0; i--) {
+      const cur = assigned[i];
+      const dy = desiredY.get(cur.id) ?? 0;
+      const upperBound = i > 0
+        ? assigned[i - 1].y + assigned[i - 1].h + LAYOUT_METRICS.intraLayerGap
+        : -Infinity;
+      const lowerFromNext = assigned[i + 1].y - cur.h - LAYOUT_METRICS.intraLayerGap;
+      const targetY = Math.min(dy, lowerFromNext);
+      if (targetY >= upperBound) {
+        cur.y = targetY;
+      }
+    }
+
+    // 归一化：首节点 Y < 0 时整列下移到 0
+    if (assigned.length > 0 && assigned[0].y < 0) {
+      const offset = -assigned[0].y;
+      for (const a of assigned) a.y += offset;
+    }
+
+    for (const a of assigned) result.set(a.id, a.y);
+  }
+  return result;
 }
 
 export function layoutGraph(
@@ -382,27 +503,21 @@ export function layoutGraph(
     const sortedDepths = [...depthMap.keys()].sort((a, b) => b - a);
     const columnCount = sortedDepths.length;
 
-    // 格内 barycenter 交叉最小化（Sugiyama + dummy 节点）
-    // 返回每列节点的优化顺序 + yOffset（含 dummy 占位）+ 各列总高度（含 dummy 占位）
-    const { columns: optimizedDepthMap, columnHeights } = minimizeCrossingsInCell(depthMap, edges, measureMap);
+    // 格内 barycenter 交叉最小化 + 坐标分配（Sugiyama + dummy 节点）
+    // 返回每列节点的优化顺序 + 绝对 Y（barycenter 驱动，含 dummy 占位）
+    const { columns: optimizedDepthMap } = minimizeCrossingsInCell(depthMap, edges, measureMap);
 
     // 等宽模式：列宽 = (cellWidth - padding*2 - gap*(列数-1)) / 列数
     // fitContent 模式：列宽 = 该列节点最大宽度（已在 computeCellWidths 中计入 cell 宽度）
     let columnX = cellX + LAYOUT_METRICS.cellPadding;
 
-    // 居中对齐：各列总高度不同时，短的列垂直居中（而非从顶部对齐）
-    // 居中偏移 = (最大列高度 - 本列高度) / 2
-    // barycenter 内部用同起点 yOffset 计算（跨列比较近似正确，因交叉数只取决于同列内相对顺序）
-    // 居中偏移只影响最终 Y，不影响 barycenter 排序结果
+    // 居中对齐在 minimizeCrossingsInCell 内完成（各列整体居中 + barycenter 相对位置保留）
+    // layoutGraph 只加 baseY（grid 顶部偏移）
     const baseY = LAYOUT_METRICS.gridTop;
-    let maxColumnHeight = 0;
-    for (const h of columnHeights.values()) {
-      if (h > maxColumnHeight) maxColumnHeight = h;
-    }
 
     for (const depth of sortedDepths) {
       const nodesAtDepth = optimizedDepthMap.get(depth) ?? [];
-      // 顺序与 yOffset 已由 minimizeCrossingsInCell 优化（含 dummy 占位），无需再排序或累加
+      // 顺序与 y 已由 minimizeCrossingsInCell 坐标分配决定（barycenter 驱动，含 dummy 占位）
 
       // 该列宽度
       let columnWidth: number;
@@ -419,17 +534,12 @@ export function layoutGraph(
         }
       }
 
-      // 本列居中偏移：让本列垂直居中于最大列高度
-      const thisColumnHeight = columnHeights.get(depth) ?? 0;
-      const centerOffset = Math.max(0, (maxColumnHeight - thisColumnHeight) / 2);
-
-      for (const { task, yOffset } of nodesAtDepth) {
+      for (const { task, y } of nodesAtDepth) {
         const measure = measureMap.get(task.id);
         const nodeWidth = measure?.width ?? LAYOUT_METRICS.nodeMinWidth;
-        // 节点在列内居中
+        // 节点在列内水平居中
         const x = columnX + (columnWidth - nodeWidth) / 2;
-        const y = baseY + centerOffset + yOffset;
-        positions.set(task.id, { x, y });
+        positions.set(task.id, { x, y: baseY + y });
       }
 
       columnX += columnWidth + LAYOUT_METRICS.intraLayerGap;

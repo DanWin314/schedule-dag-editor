@@ -97,28 +97,28 @@ src/
 5. computeCellWidths(...)      # 等宽模式固定 200；fitContent 模式 = 格内各 depth 列宽之和 + gap + padding + 边走线
 6. 格内分列布局：
    - 按格分桶：task → (cellIndex, depth)
-   - 格内 barycenter 交叉最小化（minimizeCrossingsInCell，见 §3.4）：返回每列节点的优化顺序 + yOffset + 各列总高度（含 dummy 占位）
+   - 格内 barycenter 交叉最小化 + 锚点坐标分配（minimizeCrossingsInCell，见 §3.4）：返回每列节点的优化顺序 + 绝对 Y（barycenter 驱动，含 dummy 占位）
    - 格内按 depth 分列：depth 大（前驱方向）在最左列，depth 递减向右
-   - 居中对齐：各列总高度不同时，短的列垂直居中（centerOffset = (maxColumnHeight - thisColumnHeight)/2）
-   - 用 barycenter 返回的 yOffset + centerOffset 设节点 Y（dummy 占 Y 空间但不渲染）
+   - 锚点列固定 + 其他列 barycenter 对齐（见 §3.4），无整体居中偏移
+   - 节点 Y = baseY + barycenter Y（dummy 占 Y 空间但不渲染）
    - 节点在列内水平居中
 ```
 
-### 3.2 格内分列示例（居中对齐）
+### 3.2 格内分列示例（锚点 + barycenter 对齐）
 
 `a→b, c→b`，abc ddl 相同（同格）：
 
 ```
 ┌─────┐  ┌─────┐
 │  a  │  │     │
-└─────┘  │  b  │   ← b 列单节点，居中于 a/c 列
+└─────┘  │  b  │   ← b 列单节点，barycenter desired Y = (a.y+c.y)/2，靠近前驱中点
 ┌─────┐  │     │
 │  c  │  └─────┘
 └─────┘
  depth1  depth0
 ```
 
-a/c 在左列（depth 1，b 的前驱）纵向堆叠，b 在右列（depth 0，叶子）垂直居中于 a/c 列。
+a/c 在左列（depth 1，b 的前驱）纵向堆叠（锚点列，Y 从 0 累加固定），b 在右列（depth 0，叶子）barycenter desired Y = 前驱 Y 平均 = (a.y+c.y)/2，靠近前驱中点。
 
 > depth = 最长后继路径长度：b=0（无后继），a/c=1（b 的前驱）。X 排布按 depth 降序（depth 大在左）。
 
@@ -128,23 +128,26 @@ a/c 在左列（depth 1，b 的前驱）纵向堆叠，b 在右列（depth 0，�
 
 ### 3.4 格内 barycenter 交叉最小化（minimizeCrossingsInCell）
 
-**Sugiyama 启发式 + 跨层边 dummy 节点**，解决同列内边交叉与边经过其他节点 handle 的视觉冲突。
+**Sugiyama 启发式 + 跨层边 dummy 节点 + 锚点列固定**，解决同列内边交叉与边经过其他节点 handle 的视觉冲突，同时防止 barycenter 迭代把所有节点 Y 拉平到顶部。
 
 **问题场景**：a→b→c, d→c，d 与 a 同列（都是 c 的前驱，depth 相同）。若 d 在 a 上方，d→c 边经过 b 的右 handle，视觉上像 d→b 连边，且 d→c 与 b→c 重合。
 
 **算法**：
 1. **跨层边插 dummy**：边 source depth i, target depth j, |i-j|>1 时，在中间列插入 dummy 节点（Sugiyama 标准做法，让 barycenter 对跨层边有效）。dummy 高度 = nodeMinHeight/2，占位让 barycenter 可区分。
 2. **初始排序**：真实节点按 deadline + intraLayerOrder，dummy 排末尾。
-3. **迭代 6 次**：
+3. **选锚点列**：选最满列（节点最多，并列选 depth 最大）作锚点，锚点列 Y 从 0 累加固定（不参与 barycenter 调整）。锚点固定防止 barycenter 迭代把所有节点 Y 拉平到顶部。
+4. **迭代 6 次**（锚点列跳过）：
    - top-down：每列按前驱（同格内）的平均 Y 位置（barycenter）排序
    - bottom-up：每列按后继（同格内）的平均 Y 位置排序
-4. **barycenter** = 邻居 Y 平均值，让同列节点 Y 顺序与邻居 Y 顺序一致，减少交叉。
-5. **返回 CellLayoutResult**：`{ columns: Map<depth, PositionedTask[]>, columnHeights: Map<depth, number> }`。PositionedTask 含 yOffset（含 dummy 占位），columnHeights 含 dummy 占位的列总高度。
+   - 算 desiredY（前驱 barycenter + 后继 barycenter 的平均，平衡前后驱对齐）
+   - 坐标分配（assignCoordinatesAnchored）：锚点列直接用固定 Y，其他列按 desiredY 排序 + 重叠消除（从上到下 Y=max(desired, prevBottom+gap)，从下到上上移靠近 desired）
+5. **barycenter** = 邻居 Y 平均值，让同列节点 Y 顺序与邻居 Y 顺序一致，减少交叉。
+6. **返回 CellLayoutResult**：`{ columns: Map<depth, PositionedTask[]>, columnHeights: Map<depth, number> }`。PositionedTask 含绝对 Y（barycenter 驱动），columnHeights 含 dummy 占位的列总高度。
 
-**barycenter 与居中对齐的关系**：
-- barycenter 内部用同起点 yOffset 计算（各列假设同起点），跨列比较 Y 时用 yOffset 直接比较（近似正确，因交叉数只取决于同列内节点相对顺序，不取决于绝对 Y）。
-- 居中偏移在 barycenter 之后应用：layoutGraph 算各列总高度（columnHeights），centerOffset = (maxColumnHeight - thisColumnHeight)/2，最终 Y = baseY + centerOffset + yOffset。
-- 居中偏移不影响 barycenter 排序结果（排序在迭代阶段完成，居中只是最终 Y 偏移）。
+**锚点列固定的作用**：
+- 防止 barycenter 迭代发散：无锚点时所有节点 Y 互相拉平，单链 a→b→c→d 全堆在 y=0（顶部）；有锚点时锚点列 Y 固定，其他列 desired 基于锚点 Y（非零），迭代收敛到锚点附近。
+- 多分支汇聚（a→b→c, d→c, e→c, f→c）：锚点=b/d/e/f 列（4 节点），c desired=前驱平均=居中，d/e/f 分布在 c 周围（不全堆顶部），a desired=后继 b.y=a 靠近 b。
+- 单链 a→b→c→d：每列单节点，锚点任选，其他列 desired 跟随锚点（全 0），全对齐（水平）。
 
 **节点不等高**：用实际 Y 位置（非列索引）作为 barycenter 度量。
 
@@ -473,9 +476,9 @@ npm run build     # tsc -b && vite build
 
 一格 = 一个 slot（上午/下午/晚上），不是整天。跨 slot 间隙向前 clamp 到下一个 slot。
 
-### 12.4 格内按 depth 分列（非分行）+ 居中对齐
+### 12.4 格内按 depth 分列（非分行）+ 锚点列固定坐标分配
 
-同格内有依赖关系的节点按 depth 分列：depth 大（前驱方向）在最左列，depth 递减向右。同列多节点纵向堆叠。各列垂直居中对齐（短的列居中于最长列），而非顶部对齐。
+同格内有依赖关系的节点按 depth 分列：depth 大（前驱方向）在最左列，depth 递减向右。同列多节点纵向堆叠。选最满列作锚点（Y 从 0 累加固定），其他列按 barycenter desired Y（邻居 Y 平均）分配坐标，消除重叠。多分支汇聚时汇聚节点 barycenter 居中于分支节点，分支节点分布在汇聚节点周围（不全堆顶部）；单链全对齐（水平）。详见 §3.4。
 
 ### 12.5 handle 设 id 修复临时连线起点
 
@@ -494,9 +497,9 @@ React Flow v12 Loose 模式下 `getHandle` 合并所有 handle 到 `[...source, 
 
 效果：点击/拖动到 grid 范围外（左侧更早、右侧更晚）也能定位到对应粒度格，创建节点不再回落到边界。下一帧 `layoutGraph` 会以新的 min deadline 为 origin 重建 grid，自然扩展。
 
-### 12.8 格内 barycenter 交叉最小化（Sugiyama + dummy）
+### 12.8 格内 barycenter 交叉最小化 + 锚点列固定（Sugiyama + dummy）
 
-同列内多节点纵向堆叠时，用 barycenter 启发式优化顺序，减少边交叉与边经过其他节点 handle 的视觉冲突。跨层边插 dummy 节点让 barycenter 对跨层边有效。返回真实节点 + yOffset（含 dummy 占位），layoutGraph 用 yOffset 设 position，dummy 占 Y 空间但不渲染。详见 §3.4。
+同列内多节点纵向堆叠时，用 barycenter 启发式优化顺序，减少边交叉与边经过其他节点 handle 的视觉冲突。跨层边插 dummy 节点让 barycenter 对跨层边有效。选最满列作锚点（Y 固定）防止 barycenter 迭代把所有节点 Y 拉平到顶部。返回真实节点 + 绝对 Y（barycenter 驱动，含 dummy 占位），layoutGraph 直接用 Y 设 position，dummy 占 Y 空间但不渲染。详见 §3.4。
 
 ### 12.9 React Flow controlled 模式 + applyNodeChanges 维护选中态
 

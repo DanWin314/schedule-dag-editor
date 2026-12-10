@@ -74,7 +74,7 @@ src/
     background/TimeAxis.tsx       # 时间轴参考线（竖线随 viewport 变换 + 文字固定顶部）
     panel/InfoPanel.tsx          # 选中节点信息面板（改 deadline 走约束引擎）
     panel/Toolbar.tsx            # 工具栏（粒度/排版/染色/删除模式/撤销重做/导出图片/导出导入 JSON）
-  utils/exportImage.ts        # 画布导出 PNG（html-to-image，边界=所有任务范围+时间轴+padding）
+  utils/exportImage.ts          # 画布导出 PNG（html-to-image，边界=所有任务范围+时间轴+padding）
   interactions/index.ts       # useCreateInteractions / useDeleteInteractions / useAdjustInteractions（moveDeadlineWithCascade）
   reactFlowInstance.ts        # reactFlow 实例 singleton ref（供 shortcuts.ts 读 getNodes/getEdges selected）
   api/
@@ -85,6 +85,11 @@ src/
   App.tsx
   main.tsx
   index.css
+```
+
+```
+scripts/
+  ensure-deps.mjs             # 依赖自检：缺失时自动 npm install（setup / predev / prebuild / pretest 调用）
 ```
 
 ---
@@ -323,6 +328,7 @@ Shift+滚轮横向滑动用自定义 wheel 监听（`wrapperRef` + `addEventList
 - **文字层**：不应用 viewport transform。文字 X 用屏幕坐标 `x + flowX*zoom` 计算（随横向平移），Y 固定 `gridTop-12`（不随纵向移动），不随 zoom 缩放。扩展区用 `getCellLabel(date, granularity)` 实时生成 label。
 - 接受 `granularity` prop，切换粒度时重渲染。
 - 放在 `<ReactFlow>` 内部（children），与 `<Background>` 同级，确保在 ReactFlowProvider 上下文内能访问 store。
+- 竖线/文字额外写了 SVG presentation attribute（`stroke="#e8e8e8"`、`fill="#8c8c8c"`、`fontSize`）作为 html-to-image 截图 fallback：克隆 DOM 时 `:root` CSS 变量可能丢失，attribute 优先级低于 class，正常渲染不受影响。
 
 ### 6.3 NodeCreatePreview（拖出创建预览）
 
@@ -341,6 +347,20 @@ Shift+滚轮横向滑动用自定义 wheel 监听（`wrapperRef` + `addEventList
 ### 6.4 DepEdge
 
 React Flow 自带 Bezier 路由，箭头 `MarkerType.ArrowClosed`。
+
+### 6.5 导出 PNG（utils/exportImage.ts）
+
+`exportCanvasImage(reactFlow, tasks, edges, config)`：
+
+1. 用 `layoutGraph` + `measureNodes` 算出所有节点的 flow 坐标 bounding box（X 由最早/最晚 deadline 的节点决定，Y 上界包含时间轴顶部，四周留 40px padding）。
+2. 取 `.react-flow` 容器，临时把宽高改成 bounding box 尺寸，并 `setViewport({ x: -boundX, y: -boundY, zoom: 1 })`，让截取区域左上角对齐容器原点。
+3. 改容器尺寸会触发 ResizeObserver → `TimeAxis` 的 `useStore` 宽高更新，从而渲染出完整范围的竖线与标签；等两次 `requestAnimationFrame` 确保渲染完成。
+4. `toCanvas(container, { backgroundColor: '#ffffff', pixelRatio: 2, filter })` 截图，过滤 `.react-flow__controls` / attribution 节点，再 `toBlob` 触发下载。
+5. `finally` 恢复容器尺寸与 viewport，并等一帧让 React Flow 重新计算。
+
+**为什么不用 html-to-image 的 width/height 选项**：该选项只改克隆节点的尺寸，不影响原 DOM 的 `useStore`，TimeAxis 仍只渲染原可见范围，导致截图内容缺失；必须改原容器尺寸触发重渲染。
+
+**限制**：无任务时返回 false；截图只含画布（不含工具栏/信息面板）；白底；导出期间容器尺寸短暂变化，界面可能闪一下。
 
 ---
 
@@ -404,12 +424,12 @@ recordHistory():
 
 `persistence.ts`：纯内存状态 + 用户主动导入导出 JSON 文件（早期版本用 localStorage 自动保存，已废弃）。
 
-- **导出 JSON**：`exportStateToFile(state)` 生成 `{$schema:"schedule-dag-editor", version:1, tasks, edges, config}` 格式的 JSON 文件下载。
-- **导入 JSON**：`importStateFromFile(file)` 解析文件 + `validateState` 校验 tasks/edges/config 完整性（id 字符串、status 枚举、edges.source/target 必须存在对应 task），校验失败抛错。
-- **store 接口**：`exportState()` 返回当前状态副本，`importState(state)` 校验后 set（清历史 + focus + dangling + editing）。
-- **使用场景**：JSON 文件可存入本地仓库用 git 管理，跨设备同步、分享、清缓存均不丢失。
+- **导出 JSON**：`exportStateToFile(state, filename?)` 生成 `{$schema:"schedule-dag-editor", version:1, tasks, edges, config}` 格式的 JSON 文件下载；`filename` 可选，默认 `schedule-<时间戳>.json`。
+- **导入 JSON**：`importStateFromFile(file)` 只做文件级检查（`$schema` / `version` / `tasks` / `edges` / `config` 是否存在，版本是否支持）；深度校验在 `store.importState(state)` 里调用 `validateState`（id/content/type/deadline 类型、status 枚举、edges.source/target 必须引用存在的 task），失败抛错。
+- **store 接口**：`exportState()` 返回当前状态副本，`importState(state)` 校验后整体替换（清空历史、focus、dangling、editing，导入前的操作无法 undo）。
+- **使用场景**：JSON 文件可存入本地仓库用 git 管理，跨设备同步、分享、清缓存均不丢失；导入会替换当前内容，建议先导出备份。
 
-`persist()` 在 store 中保留为 no-op（mutation 后调用但无副作用），避免大量调用点改动。
+`persist()` 与 `loadPersisted()` 在 store 中保留为 no-op（mutation/挂载后仍调用但无副作用），避免大量调用点改动。
 
 ---
 

@@ -4,10 +4,15 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "setup": "node scripts/ensure-deps.mjs",
+    "predev": "node scripts/ensure-deps.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/ensure-deps.mjs",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
+    "pretypecheck": "node scripts/ensure-deps.mjs",
     "typecheck": "tsc --noEmit",
+    "pretest": "node scripts/ensure-deps.mjs",
     "test": "vitest run",
     "test:watch": "vitest"
   },

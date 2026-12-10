@@ -29,16 +29,21 @@
 ```bash
 git clone https://github.com/DanWin314/schedule-dag-editor.git
 cd schedule-dag-editor
-npm install
+npm run setup     # 检查并安装依赖（首次运行 / 拉取更新后执行）
 npm run dev
 ```
 
 打开终端提示的地址（默认 http://localhost:5173）。
 
+> **依赖自动检查**：`npm run setup` 会读取 `package.json`，对比 `node_modules` 中已安装的包，缺什么就执行 `npm install` 补齐；`npm run dev/build/test/typecheck` 前也会自动执行同样的检查。因此拉取包含新依赖的远端更新后，直接运行对应命令即可，无需先手动安装。
+>
+> **数据提示**：编辑器为纯内存状态（不写 localStorage），刷新页面会丢失未导出的内容，请用工具栏「导出 JSON」及时备份。
+
 ### 常用脚本
 
 | 命令 | 说明 |
 | --- | --- |
+| `npm run setup` | 检查依赖是否齐全，缺失时自动 `npm install` |
 | `npm run dev` | 启动开发服务器（Vite，支持 HMR） |
 | `npm run build` | 类型检查 + 生产构建，产物在 `dist/` |
 | `npm run preview` | 本地预览构建产物 |
@@ -86,6 +91,7 @@ npm run dev
 - **Vite 5** 构建，**Vitest** 单元测试
 - **@xyflow/react 12**（React Flow）画布与交互
 - **Zustand 5** 状态管理（历史栈为自实现 batch 机制）
+- **html-to-image** 将画布导出为 PNG
 - **date-fns 4** 时间计算，**mitt** 事件发射
 
 ## 项目结构
@@ -98,13 +104,16 @@ src/
 ├── constraints/    # 环检测、时间一致性级联、删除重连
 ├── interactions/   # 创建 / 删除 / 调整截止时间等交互逻辑
 ├── layout/         # 深度计算、格内布局、坐标与时间格互转
-├── store/          # Zustand store（图数据 + 历史）与持久化
+├── store/          # Zustand store（图数据 + 历史）与 JSON 导入导出
 ├── templates/      # 节点组模板（接口预留）
 ├── time/           # 粒度定义、格切分、deadline ↔ cell 映射
 ├── types/          # 数据模型与布局常量
 ├── utils/          # 导出图片等工具
 ├── shortcuts.ts    # 全局快捷键
 └── App.tsx
+
+scripts/
+└── ensure-deps.mjs # 依赖自检：缺失时自动 npm install
 ```
 
 详细的数据模型、布局算法与设计取舍见 [docs/design.md](docs/design.md)。

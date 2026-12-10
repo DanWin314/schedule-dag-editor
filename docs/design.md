@@ -73,7 +73,8 @@ src/
     edges/DepEdge.tsx             # 有向依赖边（Bezier，透明粗线 hit area + selected 高亮）
     background/TimeAxis.tsx       # 时间轴参考线（竖线随 viewport 变换 + 文字固定顶部）
     panel/InfoPanel.tsx          # 选中节点信息面板（改 deadline 走约束引擎）
-    panel/Toolbar.tsx            # 工具栏（粒度/排版/染色/删除模式/撤销重做）
+    panel/Toolbar.tsx            # 工具栏（粒度/排版/染色/删除模式/撤销重做/导出图片）
+  utils/exportImage.ts        # 画布导出 PNG（html-to-image，边界=所有任务范围+时间轴+padding）
   interactions/index.ts       # useCreateInteractions / useDeleteInteractions / useAdjustInteractions（moveDeadlineWithCascade）
   reactFlowInstance.ts        # reactFlow 实例 singleton ref（供 shortcuts.ts 读 getNodes/getEdges selected）
   api/

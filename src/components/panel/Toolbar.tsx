@@ -1,4 +1,7 @@
+import { useState } from 'react';
 import { useGraphStore } from '../../store/graphStore';
+import { getReactFlowInstance } from '../../reactFlowInstance';
+import { exportCanvasImage } from '../../utils/exportImage';
 import type { GranularityKind, ColorMode } from '../../types';
 
 const GRANULARITIES: GranularityKind[] = ['3h', 'day', 'week'];
@@ -20,6 +23,21 @@ export function Toolbar() {
   const redo = useGraphStore((s) => s.redo);
   const canUndo = useGraphStore((s) => s.past.length > 0);
   const canRedo = useGraphStore((s) => s.future.length > 0);
+  const [exporting, setExporting] = useState(false);
+
+  const handleExport = async () => {
+    if (exporting) return;
+    const rf = getReactFlowInstance();
+    if (!rf) return;
+    const st = useGraphStore.getState();
+    if (st.tasks.length === 0) return;
+    setExporting(true);
+    try {
+      await exportCanvasImage(rf, st.tasks, st.edges, st.config);
+    } finally {
+      setExporting(false);
+    }
+  };
 
   return (
     <div className="toolbar">
@@ -80,6 +98,17 @@ export function Toolbar() {
         </button>
         <button className="btn" onClick={redo} disabled={!canRedo}>
           重做
+        </button>
+      </div>
+
+      <div className="toolbar__group">
+        <button
+          className="btn"
+          onClick={handleExport}
+          disabled={exporting}
+          title="导出整个画布为 PNG 图片（边界 = 所有任务的最早/最晚范围）"
+        >
+          {exporting ? '导出中…' : '导出图片'}
         </button>
       </div>
     </div>

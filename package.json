@@ -14,6 +14,7 @@
   "dependencies": {
     "@xyflow/react": "^12.3.5",
     "date-fns": "^4.1.0",
+    "html-to-image": "^1.11.13",
     "mitt": "^3.0.1",
     "zundo": "^2.3.0",
     "zustand": "^5.0.2"

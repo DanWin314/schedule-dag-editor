@@ -52,7 +52,19 @@ export const TimeAxis = memo(function TimeAxis({ grid, granularity }: TimeAxisPr
   let curX = accX;
   for (let i = startIdx; i < cellWidths.length && curX <= visRight; i++) {
     lines.push(
-      <line key={`l-${i}`} x1={curX} y1={lineTopY} x2={curX} y2={lineBottomY} className="time-axis-line" />,
+      <line
+        key={`l-${i}`}
+        x1={curX}
+        y1={lineTopY}
+        x2={curX}
+        y2={lineBottomY}
+        className="time-axis-line"
+        // SVG presentation attribute 作为 html-to-image 截图 fallback：
+        // 截图时克隆 DOM 的 :root CSS 变量可能丢失，class 的 stroke:var(--color-axis-line) 失效，
+        // attribute 优先级低于 class（正常渲染仍用 class），但 cloneNode 保留 attribute，截图时兜底。
+        stroke="#e8e8e8"
+        strokeWidth={1}
+      />,
     );
     curX += cellWidths[i];
   }
@@ -61,7 +73,16 @@ export const TimeAxis = memo(function TimeAxis({ grid, granularity }: TimeAxisPr
   let extIdx = cellWidths.length;
   while (curX <= visRight) {
     lines.push(
-      <line key={`l-r-${extIdx}`} x1={curX} y1={lineTopY} x2={curX} y2={lineBottomY} className="time-axis-line" />,
+      <line
+        key={`l-r-${extIdx}`}
+        x1={curX}
+        y1={lineTopY}
+        x2={curX}
+        y2={lineBottomY}
+        className="time-axis-line"
+        stroke="#e8e8e8"
+        strokeWidth={1}
+      />,
     );
     curX += extRightWidth;
     extIdx++;
@@ -71,7 +92,16 @@ export const TimeAxis = memo(function TimeAxis({ grid, granularity }: TimeAxisPr
   let curLeftX = accX - (cellWidths[0] ?? LAYOUT_METRICS.equalCellWidth);
   while (curLeftX > visLeft) {
     lines.push(
-      <line key={`l-l-${extLeftIdx}`} x1={curLeftX} y1={lineTopY} x2={curLeftX} y2={lineBottomY} className="time-axis-line" />,
+      <line
+        key={`l-l-${extLeftIdx}`}
+        x1={curLeftX}
+        y1={lineTopY}
+        x2={curLeftX}
+        y2={lineBottomY}
+        className="time-axis-line"
+        stroke="#e8e8e8"
+        strokeWidth={1}
+      />,
     );
     curLeftX -= cellWidths[0] ?? LAYOUT_METRICS.equalCellWidth;
     extLeftIdx--;
@@ -102,7 +132,17 @@ export const TimeAxis = memo(function TimeAxis({ grid, granularity }: TimeAxisPr
     const label = iCursor < cells.length ? cells[iCursor].label : getCellLabel(dateCursor, granularity);
     const screenX = x + (labelX + w / 2) * zoom;
     labels.push(
-      <text key={`t-${iCursor}`} x={screenX} y={labelY} textAnchor="middle" className="time-axis-label">
+      <text
+        key={`t-${iCursor}`}
+        x={screenX}
+        y={labelY}
+        textAnchor="middle"
+        className="time-axis-label"
+        // SVG presentation attribute 作为 html-to-image 截图 fallback（见 lines 注释）
+        fill="#8c8c8c"
+        fontSize={11}
+        style={{ fontFamily: 'inherit' }}
+      >
         {label}
       </text>,
     );
@@ -120,7 +160,16 @@ export const TimeAxis = memo(function TimeAxis({ grid, granularity }: TimeAxisPr
     while (leftX > visLeft) {
       const screenX = x + (leftX + w0 / 2) * zoom;
       labels.push(
-        <text key={`t-l-${li}`} x={screenX} y={labelY} textAnchor="middle" className="time-axis-label">
+        <text
+          key={`t-l-${li}`}
+          x={screenX}
+          y={labelY}
+          textAnchor="middle"
+          className="time-axis-label"
+          fill="#8c8c8c"
+          fontSize={11}
+          style={{ fontFamily: 'inherit' }}
+        >
           {getCellLabel(leftDate, granularity)}
         </text>,
       );

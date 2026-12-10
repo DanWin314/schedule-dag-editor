@@ -327,6 +327,16 @@ html, body, #root {
   margin-right: 4px;
 }
 
+.toolbar__error {
+  font-size: 12px;
+  color: var(--color-focus);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 120px;
+}
+
 .btn {
   padding: 4px 10px;
   border: 1px solid var(--color-border);

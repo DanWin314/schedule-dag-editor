@@ -52,7 +52,7 @@ src/
   types/index.ts              # 类型定义 + LAYOUT_METRICS + 3h slot 配置
   store/
     graphStore.ts             # Zustand store：图数据 + 配置 + 历史（自写 batch）+ dangling 临时态
-    persistence.ts            # localStorage 读写（debounce 500ms）
+    persistence.ts            # JSON 文件导入导出 + 校验（纯内存状态，无 localStorage）
   time/
     granularity.ts            # 粒度定义、格切分、deadline↔cellIndex 互转、3h slot 映射
     granularity.test.ts       # 3h slot 映射回归（+12 测试）
@@ -73,7 +73,7 @@ src/
     edges/DepEdge.tsx             # 有向依赖边（Bezier，透明粗线 hit area + selected 高亮）
     background/TimeAxis.tsx       # 时间轴参考线（竖线随 viewport 变换 + 文字固定顶部）
     panel/InfoPanel.tsx          # 选中节点信息面板（改 deadline 走约束引擎）
-    panel/Toolbar.tsx            # 工具栏（粒度/排版/染色/删除模式/撤销重做/导出图片）
+    panel/Toolbar.tsx            # 工具栏（粒度/排版/染色/删除模式/撤销重做/导出图片/导出导入 JSON）
   utils/exportImage.ts        # 画布导出 PNG（html-to-image，边界=所有任务范围+时间轴+padding）
   interactions/index.ts       # useCreateInteractions / useDeleteInteractions / useAdjustInteractions（moveDeadlineWithCascade）
   reactFlowInstance.ts        # reactFlow 实例 singleton ref（供 shortcuts.ts 读 getNodes/getEdges selected）
@@ -402,7 +402,14 @@ recordHistory():
 
 ### 8.3 持久化
 
-`persistence.ts`：localStorage 读写，debounce 500ms。store 订阅变更自动存盘。
+`persistence.ts`：纯内存状态 + 用户主动导入导出 JSON 文件（早期版本用 localStorage 自动保存，已废弃）。
+
+- **导出 JSON**：`exportStateToFile(state)` 生成 `{$schema:"schedule-dag-editor", version:1, tasks, edges, config}` 格式的 JSON 文件下载。
+- **导入 JSON**：`importStateFromFile(file)` 解析文件 + `validateState` 校验 tasks/edges/config 完整性（id 字符串、status 枚举、edges.source/target 必须存在对应 task），校验失败抛错。
+- **store 接口**：`exportState()` 返回当前状态副本，`importState(state)` 校验后 set（清历史 + focus + dangling + editing）。
+- **使用场景**：JSON 文件可存入本地仓库用 git 管理，跨设备同步、分享、清缓存均不丢失。
+
+`persist()` 在 store 中保留为 no-op（mutation 后调用但无副作用），避免大量调用点改动。
 
 ---
 

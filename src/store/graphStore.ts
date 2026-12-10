@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { Task, DepEdge, GraphConfig, TaskStatus, GranularityKind, ColorMode, GranularityLayoutMode } from '../types';
-import { loadGraph, saveGraphDebounced } from './persistence';
+import { validateState, type PersistedState } from './persistence';
 
 function genId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -56,6 +56,8 @@ interface GraphState extends Snapshot {
   canUndo: () => boolean;
   canRedo: () => boolean;
   loadPersisted: () => void;
+  importState: (state: PersistedState) => void;
+  exportState: () => PersistedState;
   batch: <T>(fn: () => T) => T;
 }
 
@@ -73,12 +75,9 @@ function snapshot(s: GraphState): Snapshot {
   };
 }
 
-function persist(state: GraphState): void {
-  saveGraphDebounced({
-    tasks: state.tasks,
-    edges: state.edges,
-    config: state.config,
-  });
+function persist(_state: GraphState): void {
+  // 已改为内存状态：不再自动写入 localStorage。
+  // 用户通过工具栏「导入/导出 JSON」主动管理文件。
 }
 
 function recordHistory(set: (fn: (s: GraphState) => Partial<GraphState>) => void, get: () => GraphState): void {
@@ -252,18 +251,34 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   canRedo: () => get().future.length > 0,
 
   loadPersisted: () => {
-    const loaded = loadGraph();
-    if (loaded) {
-      set(() => ({
-        tasks: loaded.tasks,
-        edges: loaded.edges,
-        config: loaded.config,
-        past: [],
-        future: [],
-        danglingNodeIds: [],
-        editingNodeId: null,
-      }));
+    // 已改为内存状态：不再从 localStorage 自动加载。
+    // 用户通过工具栏「导入 JSON」主动加载文件。
+  },
+
+  importState: (state) => {
+    const errors = validateState(state);
+    if (errors.length > 0) {
+      throw new Error(`导入校验失败：\n${errors.join('\n')}`);
     }
+    set(() => ({
+      tasks: state.tasks.map((t) => ({ ...t })),
+      edges: state.edges.map((e) => ({ ...e })),
+      config: { ...state.config },
+      past: [],
+      future: [],
+      danglingNodeIds: [],
+      editingNodeId: null,
+      focusId: null,
+    }));
+  },
+
+  exportState: () => {
+    const s = get();
+    return {
+      tasks: s.tasks.map((t) => ({ ...t })),
+      edges: s.edges.map((e) => ({ ...e })),
+      config: { ...s.config },
+    };
   },
 
   batch: (fn) => {

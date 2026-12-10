@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useGraphStore } from '../../store/graphStore';
 import { getReactFlowInstance } from '../../reactFlowInstance';
 import { exportCanvasImage } from '../../utils/exportImage';
+import { exportStateToFile, importStateFromFile } from '../../store/persistence';
 import type { GranularityKind, ColorMode } from '../../types';
 
 const GRANULARITIES: GranularityKind[] = ['3h', 'day', 'week'];
@@ -24,6 +25,8 @@ export function Toolbar() {
   const canUndo = useGraphStore((s) => s.past.length > 0);
   const canRedo = useGraphStore((s) => s.future.length > 0);
   const [exporting, setExporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleExport = async () => {
     if (exporting) return;
@@ -36,6 +39,31 @@ export function Toolbar() {
       await exportCanvasImage(rf, st.tasks, st.edges, st.config);
     } finally {
       setExporting(false);
+    }
+  };
+
+  const handleExportJson = () => {
+    const st = useGraphStore.getState();
+    exportStateToFile(st.exportState());
+  };
+
+  const handleImportClick = () => {
+    setImportError(null);
+    fileInputRef.current?.click();
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = ''; // 允许重复选同一文件
+    if (!file) return;
+    try {
+      const state = await importStateFromFile(file);
+      useGraphStore.getState().importState(state);
+      setImportError(null);
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : String(err));
+      // 3 秒后自动清除错误提示
+      setTimeout(() => setImportError(null), 3000);
     }
   };
 
@@ -110,6 +138,39 @@ export function Toolbar() {
         >
           {exporting ? '导出中…' : '导出图片'}
         </button>
+      </div>
+
+      <div className="toolbar__group">
+        <button
+          className="btn"
+          onClick={handleExportJson}
+          title="导出图数据为 JSON 文件（可存入本地仓库 git 管理）"
+        >
+          导出 JSON
+        </button>
+        <button
+          className="btn"
+          onClick={handleImportClick}
+          title="从 JSON 文件导入图数据（会替换当前内容，建议先导出备份）"
+        >
+          导入 JSON
+        </button>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="application/json,.json"
+          style={{ display: 'none' }}
+          onChange={handleImportFile}
+        />
+        {importError && (
+          <span
+            className="toolbar__error"
+            title={importError}
+            onClick={() => setImportError(null)}
+          >
+            导入失败
+          </span>
+        )}
       </div>
     </div>
   );

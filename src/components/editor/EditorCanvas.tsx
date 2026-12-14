@@ -34,6 +34,7 @@ import { flowXToCellIndex, cellIndexToDeadline, midpointDeadline } from '../../l
 import { wouldCreateCycle } from '../../constraints/dag';
 import { computeDeleteReconnect } from '../../constraints/deleteReconnect';
 import { useAdjustInteractions } from '../../interactions';
+import { computeGroupShift } from '../../interactions/groupMove';
 import type { DepEdge as DepEdgeType } from '../../types';
 import { setReactFlowInstance } from '../../reactFlowInstance';
 
@@ -502,6 +503,21 @@ export function EditorCanvas() {
     const cellIndex = flowXToCellIndex(node.position.x, beforeLayout.grid);
     const newDeadline = cellIndexToDeadline(cellIndex, beforeLayout.grid);
 
+    // 多选拖动：选中节点共享同一时间位移，保持相对时间距离与拓扑结构；
+    // 位移会被外部前驱（下界）/ 外部后继（上界）约束裁剪，松手后回落到约束边界。
+    const selectedIds = reactFlow.getNodes().filter((n) => n.selected).map((n) => n.id);
+    const groupIds = selectedIds.includes(node.id) ? selectedIds : [...selectedIds, node.id];
+    if (groupIds.length > 1) {
+      const plan = computeGroupShift(groupIds, node.id, newDeadline, state.tasks, state.edges);
+      if (!plan || plan.deltaMs === 0) return;
+      state.batch(() => {
+        for (const [id, deadline] of plan.deadlines) {
+          useGraphStore.getState().moveDeadline(id, deadline);
+        }
+      });
+      return;
+    }
+
     state.batch(() => {
       const r = moveDeadlineWithCascade(node.id, newDeadline);
       if (!r.ok) return; // 前驱违规回弹（layout 自动恢复原位置）
@@ -532,7 +548,7 @@ export function EditorCanvas() {
         }
       });
     });
-  }, [moveDeadlineWithCascade]);
+  }, [moveDeadlineWithCascade, reactFlow]);
 
   return (
     <div className="editor-wrapper" ref={wrapperRef}>

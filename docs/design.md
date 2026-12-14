@@ -76,7 +76,9 @@ src/
     panel/Toolbar.tsx            # 工具栏（粒度/排版/染色/删除模式/撤销重做/导出图片/导出导入 JSON）
   utils/exportImage.ts          # 画布导出 PNG（html-to-image，边界=所有任务范围+时间轴+padding）
   interactions/index.ts       # useCreateInteractions / useDeleteInteractions / useAdjustInteractions（moveDeadlineWithCascade）
+  interactions/groupMove.ts   # 多选拖动：统一时间位移 + 外部前驱/后继约束裁剪
   reactFlowInstance.ts        # reactFlow 实例 singleton ref（供 shortcuts.ts 读 getNodes/getEdges selected）
+  clipboard/graphClipboard.ts # 节点组剪切板 payload 序列化/解析/相对时间换算（Ctrl+C/V）
   api/
     publicApi.ts              # JS API 对象 `editor`（CRUD + 查询 + 事件订阅）
     events.ts                 # 事件发射器（mitt）
@@ -232,6 +234,7 @@ a/c 在左列（depth 1，b 的前驱）纵向堆叠（锚点列，Y 从 0 累�
 
 - **横拖改 deadline + 级联**：节点 X 跨格 → 计算新格 ddl → `moveDeadlineWithCascade`（validate + cascade + batch）。前驱违规则回弹（layout 自动恢复）。
 - **纵拖同层重排**：在新 cell + 同 depth 内按松手 Y 重新分配 `intraLayerOrder`。跨层由 layout 自动回弹（深度由依赖推导，不可手动改）。
+- **多选拖动**：选中的节点 ≥2 时改走整组平移逻辑（保留相对时间距离 + 外部前驱/后继约束裁剪），见 §5.8。
 
 ### 5.3 删除交互
 
@@ -303,6 +306,36 @@ Shift+滚轮横向滑动用自定义 wheel 监听（`wrapperRef` + `addEventList
 ### 5.7 右键限制说明
 
 右键触发 `contextmenu` 事件（非 keydown），只能做「右键单击 = 某操作」（用 `addEventListener('contextmenu', ...)` + preventDefault），**不能**做「右键+其他键」修饰键组合（右键不是修饰键，`metaKey/ctrlKey/shiftKey/altKey` 不含右键状态）。要实现「按住右键+操作」需手动监听 mousedown 记录右键状态，工程量大且与浏览器右键拖动选择冲突。
+
+### 5.8 多选整体拖动（interactions/groupMove.ts）
+
+单节点拖动仍走原逻辑（`moveDeadlineWithCascade` + 纵向 `intraLayerOrder` 重排，见 §5.2）；选中 ≥2 个节点拖动时走 `computeGroupShift`：
+
+- **统一位移**：被拖动节点（anchor）的目标 deadline = 松手位置流坐标对应的格起始时间；请求位移 `requested = 目标 - 原 deadline`。所有选中节点（含 anchor）共享同一 `delta`，从而保持节点间相对时间距离与内部拓扑不变。
+- **外部前驱下界**：对每个选中节点 V 的每个未选中前驱 P，约束 `ddl(V)+delta ≥ ddl(P)` → `delta ≥ ddl(P)-ddl(V)`，取所有约束的最大值作为下界。
+- **外部后继上界**：对每个选中节点 V 的每个未选中后继 S，约束 `ddl(V)+delta ≤ ddl(S)` → `delta ≤ ddl(S)-ddl(V)`，取最小值作为上界。
+- **越界裁剪**：`delta = clamp(requested, 下界, 上界)`；松手后节点回落到约束区间边界（如最晚节点恰好等于外部后继 deadline）。选中节点之间的内部边不参与约束。
+- **应用**：`batch` 内对每个选中节点调用 `store.moveDeadline`（不触发级联，因为上界已保证外部后继不被违反），整次拖动为单条历史。多选拖动只改 deadline，不重排 `intraLayerOrder`。
+
+### 5.9 复制粘贴节点组（clipboard/graphClipboard.ts + shortcuts.ts）
+
+通过浏览器原生 `copy` / `paste` 事件（window 监听）读写系统剪切板，而不是 keydown 拦截：
+
+- **复制**（Ctrl/Cmd+C）：取 React Flow 选中节点（无选中时回落 `focusId` 单节点），`serializeSelection` 生成 payload，写入 `text/plain` 和自定义 MIME `application/x-schedule-dag-editor-nodes`。只复制选中节点及其内部边；完成时间转为相对最早节点的 `deadlineOffsetMs`（不携带绝对时间）。
+- **payload 格式**（`version:1`）：
+  ```json
+  {
+    "kind": "schedule-dag-editor:nodes",
+    "version": 1,
+    "nodes": [{ "content": "…", "type": "…", "status": "todo", "deadlineOffsetMs": 0, "intraLayerOrder": 0 }],
+    "edges": [{ "source": 0, "target": 1 }]
+  }
+  ```
+  `edges` 的下标指向 `nodes`；`intraLayerOrder` 可选。
+- **解析校验**：`parseClipboardPayload` 校验 `kind`/`version`、节点字段与 status 枚举、偏移非负且有限、边下标合法且无自环，并用 `hasCycle` 拒绝成环数据；非法数据直接忽略（不阻塞原生粘贴）。
+- **粘贴**（Ctrl/Cmd+V）：锚点 = 鼠标最后位置所在时间格（`flowXToCellIndex` → `cellIndexToDeadline`；鼠标不在画布内时取画布中心）。`computePasteDeadlines` 以锚点为最早节点 deadline，逐节点加偏移得到新 deadline；`batch` 内创建新节点（新 id）并按 payload 重建内部边，整次粘贴为单条历史；粘贴后选中新节点并把 focus 设到第一个新节点，导入前若在编辑态会退出编辑。
+- **唯一根特例粘贴**：`findUniqueRootIndex` 按内部边计算每个节点出度，找出唯一出度为 0 的根（依赖链末端）；当恰好只有一个根且画布恰好只选中一个节点时走特例：`planSingleRootPaste` 以选中节点的 deadline 作为根的 deadline（`ddl(前驱) ≤ ddl(后继)` 允许相等），反推整组最早节点锚点 = `目标 deadline − 根的 deadlineOffsetMs`，其余节点按相对偏移前推；粘贴后额外添加 `根(新) → 选中节点` 的边（加边前做环检测）。该分支忽略鼠标位置。剪切板存在多个根或画布选中节点数 ≠ 1 时走普通粘贴。
+- **输入框保护**：`INPUT`/`TEXTAREA`/`contentEditable` 上的 copy/paste 直接放行给浏览器原生文本复制粘贴。`shortcuts.ts` 的 keydown 处理对 Ctrl/Cmd/Alt 组合键直接 return，避免 Ctrl+C 误触发单键 `C`（插入中点节点）或 Ctrl+D 误触发删除模式。
 
 ---
 
@@ -439,6 +472,8 @@ recordHistory():
 |---|---|
 | `Ctrl/Cmd+Z` | undo |
 | `Ctrl/Cmd+Y` 或 `Ctrl/Cmd+Shift+Z` | redo |
+| `Ctrl/Cmd+C` | 复制选中节点组（拓扑 + 相对完成时间）到剪切板；无选中时复制 focusId 单节点（window copy 事件） |
+| `Ctrl/Cmd+V` | 粘贴剪切板节点组到鼠标所在时间格（鼠标不在画布内取画布中心；window paste 事件） |
 | `Delete` / `Backspace` | 删除：多选（节点+边，batch 级联删节点所连所有边）> 单选边 > 单节点（走 focusId + computeDeleteReconnect 边重组）。删除后 `clearReactFlowSelection()` 清选中态。 |
 | `D` | 切换删除模式（工具栏按钮保留） |
 | `C`（选中边时） | 插入中点节点（与双击边等价） |
@@ -450,7 +485,7 @@ recordHistory():
 | `Esc`（编辑中） | 取消编辑 |
 | `Esc`（非编辑） | 退出焦点 |
 
-快捷键在 `INPUT`/`TEXTAREA`/`contentEditable` 上不触发。编辑中文本框的 keydown `stopPropagation`，避免触发画布快捷键。
+快捷键在 `INPUT`/`TEXTAREA`/`contentEditable` 上不触发（copy/paste 事件同样跳过输入框）。编辑中文本框的 keydown `stopPropagation`，避免触发画布快捷键。keydown 处理中 Ctrl/Cmd/Alt 组合键在 undo/redo 判断之后直接 return，交还给浏览器（Ctrl+C/V 的 copy/paste 事件等），避免误触单键 `C`/`D`。
 
 视图快捷键（Shift+1/2、Ctrl+0）在 EditorCanvas 的 useEffect 内监听（需 useReactFlow 实例），其他快捷键在 shortcuts.ts（全局 window keydown）。
 
@@ -480,6 +515,8 @@ editor.on(event, cb) / off(event, cb)  // task:add/remove/update, edge:add/remov
 - `src/constraints/index.test.ts`：环检测、级联传播多跳、多前驱汇聚点抬升、前移违规、ddl 相等允许（15 测试）
 - `src/store/graphStore.test.ts`：batch 原子历史、嵌套 batch（10 测试）
 - `src/interactions/index.test.ts`：moveDeadlineWithCascade（3 测试）
+- `src/interactions/groupMove.test.ts`：多选整体拖动（相对距离保持、外部前驱/后继边界裁剪、按节点分别计算约束，8 测试）
+- `src/clipboard/graphClipboard.test.ts`：节点组序列化/解析/校验（含成环拒绝）/粘贴相对时间/唯一根识别/唯一根前驱粘贴定位（20 测试）
 - `src/api/publicApi.test.ts`：JS API CRUD + 查询（9 测试）
 - `src/coloring/modes.test.ts`：4 种染色模式（7 测试）
 - `src/types/index.test.ts`：类型常量与默认值（4 测试）
@@ -490,7 +527,7 @@ npm run typecheck # tsc --noEmit（noUnusedLocals/Parameters 严格）
 npm run build     # tsc -b && vite build
 ```
 
-当前 89 测试全绿。
+当前 117 测试全绿。
 
 ---
 
@@ -554,5 +591,4 @@ React Flow 内置框选不支持「追加」模式。自定义实现：`onSelect
 ## 13. 待实现 / 接口预留
 
 - **节点组模板**（`templates/groupTemplate.ts`）：`expandTemplate` throw not implemented。
-- **Ctrl+C/V 复制粘贴节点**：需求 §8 列出，未实现。
 - **reflowSubtree 增量渲染**：当前 MVP 用全图 layoutGraph，reflowSubtree 供未来接入。

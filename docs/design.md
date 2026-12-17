@@ -211,7 +211,7 @@ a/c 在左列（depth 1，b 的前驱）纵向堆叠（锚点列，Y 从 0 累�
 | **点边插入中点** | `onEdgeDoubleClick` | 创建 m，deadline = source/target 中点，拆边为 source→m + m→target。 |
 | **C 键（选中边时）** | `shortcuts.ts` | 与双击边等价，插入中点节点。 |
 | **Delete（选中边时）** | `shortcuts.ts` | 删除选中边（优先于 focusId 节点删除）。 |
-| **单击状态点** | 状态点 `onClick` | 循环切换状态：todo → doing → done → todo。 |
+| **单击状态点** | 状态点 `onClick` | 循环切换状态：todo → doing → done → todo。状态切换触发级联（见 §状态级联）。 |
 
 **左 handle 单击 vs 拖动**：左 handle 传自定义 `onClick`（`stopPropagation` 阻止 React Flow click-connect），覆盖 React Flow 默认 click-connect 逻辑。拖动建前驱/连边走 `onPointerDown` 路径（不受 onClick 覆盖影响）。区分：按下后移动超过阈值=拖动，按下不动松开=单击创建同 ddl 前驱。
 
@@ -453,7 +453,22 @@ recordHistory():
 - 删除节点等组合操作（`removeTask + 多次 removeEdge/addEdge`）用 batch 包裹为单条历史。
 - `setFocus` / `toggleDeleteMode` / `setDangling` / `clearDangling` 不调 `recordHistory`（UI 态不入历史）。
 
-### 8.3 持久化
+### 8.3 状态级联（setTaskStatus）
+
+节点状态切换时按依赖关系级联传播，用 batch 包裹合并为单条历史（`Ctrl/Cmd+Z` 一次撤销）：
+
+| 转换 | 级联动作 |
+| --- | --- |
+| `todo` → `doing`/`done` | 前驱闭包（所有上游）标为 `done`（跳过已是 done 的，避免无意义改动） |
+| `done` → `todo`/`doing` | 后继闭包（所有下游）标为 `todo`（跳过已是 todo 的） |
+| `doing` → `done` / `doing` → `todo` | 不级联（前驱在 `todo`→`doing` 时已标过；后继在 `done`→`todo` 时才级联） |
+
+- 闭包用 `getPredecessorClosure` / `getSuccessorClosure`（递归，DAG 无环安全）。
+- 相同状态不触发级联、不入历史。
+- 入口统一：状态点单击（`onCycleStatus`）、InfoPanel 状态按钮、`editor.setTaskStatus` 都走 `store.setTaskStatus`，自动获得级联能力。
+- 测试见 `graphStore.test.ts`（todo→done 前驱闭包、done→todo 后继闭包、doing→done 不级联、相同状态不入历史、undo 一次恢复）。
+
+### 8.4 持久化
 
 `persistence.ts`：纯内存状态 + 用户主动导入导出 JSON 文件（早期版本用 localStorage 自动保存，已废弃）。
 

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { Task, DepEdge, GraphConfig, TaskStatus, GranularityKind, ColorMode, GranularityLayoutMode } from '../types';
 import { validateState, type PersistedState } from './persistence';
+import { getPredecessorClosure, getSuccessorClosure } from '../layout/depth';
 
 function genId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -149,10 +150,46 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   },
 
   setTaskStatus: (id, status) => {
-    recordHistory(set, get);
-    set((s) => ({
-      tasks: s.tasks.map((t) => (t.id === id ? { ...t, status } : t)),
-    }));
+    // 状态级联（用 batch 包裹，合并为单条历史，Ctrl+Z 一次撤销）：
+    //   todo → doing/done：前驱闭包（所有上游）标为 done
+    //   done → todo/doing：后继闭包（所有下游）标为 todo
+    //   其他转换（doing→done、doing→todo 等）不级联
+    get().batch(() => {
+      const s = get();
+      const cur = s.tasks.find((t) => t.id === id);
+      if (!cur) return;
+      const oldStatus = cur.status;
+      if (oldStatus === status) return;
+
+      // id → 新 status 的待更新集合
+      const updates = new Map<string, TaskStatus>();
+      updates.set(id, status);
+
+      if (oldStatus === 'todo' && (status === 'doing' || status === 'done')) {
+        // 前驱闭包标 done（跳过已是 done 的，避免无意义改动）
+        const preds = getPredecessorClosure(id, s.tasks, s.edges);
+        for (const pid of preds) {
+          const t = s.tasks.find((tt) => tt.id === pid);
+          if (t && t.status !== 'done') updates.set(pid, 'done');
+        }
+      } else if (oldStatus === 'done' && (status === 'todo' || status === 'doing')) {
+        // 后继闭包标 todo（跳过已是 todo 的）
+        const succs = getSuccessorClosure(id, s.tasks, s.edges);
+        for (const sid of succs) {
+          const t = s.tasks.find((tt) => tt.id === sid);
+          if (t && t.status !== 'todo') updates.set(sid, 'todo');
+        }
+      }
+
+      // 一次 set 应用所有改动（batch 内 recordHistory 懒记录一次 snapshot）
+      recordHistory(set, get);
+      set((st) => ({
+        tasks: st.tasks.map((t) => {
+          const ns = updates.get(t.id);
+          return ns ? { ...t, status: ns } : t;
+        }),
+      }));
+    });
     persist(get());
   },
 

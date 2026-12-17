@@ -129,4 +129,116 @@ describe('graphStore', () => {
     expect(useGraphStore.getState().past.length).toBe(1);
     expect(useGraphStore.getState().tasks).toHaveLength(3);
   });
+
+  it('setTaskStatus: todo→done 前驱闭包标 done', () => {
+    // a→b→c, a→c（a 同时是 b 和 c 的前驱）
+    const a = useGraphStore.getState().addTask({ deadline: '2026-01-01' });
+    const b = useGraphStore.getState().addTask({ deadline: '2026-01-02' });
+    const c = useGraphStore.getState().addTask({ deadline: '2026-01-03' });
+    useGraphStore.getState().addEdge(a, b);
+    useGraphStore.getState().addEdge(b, c);
+    useGraphStore.getState().addEdge(a, c);
+    useGraphStore.setState({ past: [], future: [] });
+
+    // c: todo→done，前驱闭包 {a, b} 应标 done
+    useGraphStore.getState().setTaskStatus(c, 'done');
+    const s = useGraphStore.getState();
+    const st = (id: string) => s.tasks.find((t) => t.id === id)!.status;
+    expect(st(c)).toBe('done');
+    expect(st(b)).toBe('done');
+    expect(st(a)).toBe('done');
+    // 单条历史
+    expect(s.past).toHaveLength(1);
+  });
+
+  it('setTaskStatus: todo→doing 前驱闭包标 done', () => {
+    const a = useGraphStore.getState().addTask({ deadline: '2026-01-01' });
+    const b = useGraphStore.getState().addTask({ deadline: '2026-01-02' });
+    useGraphStore.getState().addEdge(a, b);
+    useGraphStore.setState({ past: [], future: [] });
+
+    // b: todo→doing，前驱 a 标 done
+    useGraphStore.getState().setTaskStatus(b, 'doing');
+    const s = useGraphStore.getState();
+    expect(s.tasks.find((t) => t.id === b)!.status).toBe('doing');
+    expect(s.tasks.find((t) => t.id === a)!.status).toBe('done');
+  });
+
+  it('setTaskStatus: done→todo 后继闭包标 todo', () => {
+    // a→b→c, 初始全 done
+    const a = useGraphStore.getState().addTask({ deadline: '2026-01-01' });
+    const b = useGraphStore.getState().addTask({ deadline: '2026-01-02' });
+    const c = useGraphStore.getState().addTask({ deadline: '2026-01-03' });
+    useGraphStore.getState().addEdge(a, b);
+    useGraphStore.getState().addEdge(b, c);
+    // 直接初始化全 done（不依赖级联，级联方向是 todo→done 标前驱，不是后继）
+    useGraphStore.setState((s) => ({ tasks: s.tasks.map((t) => ({ ...t, status: 'done' })) }));
+    useGraphStore.setState({ past: [], future: [] });
+    expect(useGraphStore.getState().tasks.every((t) => t.status === 'done')).toBe(true);
+
+    // a: done→todo，后继闭包 {b, c} 应标 todo
+    useGraphStore.getState().setTaskStatus(a, 'todo');
+    const s = useGraphStore.getState();
+    const st = (id: string) => s.tasks.find((t) => t.id === id)!.status;
+    expect(st(a)).toBe('todo');
+    expect(st(b)).toBe('todo');
+    expect(st(c)).toBe('todo');
+    expect(s.past).toHaveLength(1);
+  });
+
+  it('setTaskStatus: done→doing 后继闭包标 todo', () => {
+    const a = useGraphStore.getState().addTask({ deadline: '2026-01-01' });
+    const b = useGraphStore.getState().addTask({ deadline: '2026-01-02' });
+    useGraphStore.getState().addEdge(a, b);
+    useGraphStore.getState().setTaskStatus(a, 'done');
+    useGraphStore.setState({ past: [], future: [] });
+
+    // a: done→doing，后继 b 标 todo
+    useGraphStore.getState().setTaskStatus(a, 'doing');
+    const s = useGraphStore.getState();
+    expect(s.tasks.find((t) => t.id === a)!.status).toBe('doing');
+    expect(s.tasks.find((t) => t.id === b)!.status).toBe('todo');
+  });
+
+  it('setTaskStatus: todo→done 可被 undo 一次撤销（级联+主节点全恢复）', () => {
+    const a = useGraphStore.getState().addTask({ deadline: '2026-01-01' });
+    const b = useGraphStore.getState().addTask({ deadline: '2026-01-02' });
+    const c = useGraphStore.getState().addTask({ deadline: '2026-01-03' });
+    useGraphStore.getState().addEdge(a, b);
+    useGraphStore.getState().addEdge(b, c);
+    useGraphStore.setState({ past: [], future: [] });
+    const before = useGraphStore.getState().tasks.map((t) => ({ id: t.id, status: t.status }));
+
+    useGraphStore.getState().setTaskStatus(c, 'done');
+    expect(useGraphStore.getState().tasks.every((t) => t.status === 'done')).toBe(true);
+
+    useGraphStore.getState().undo();
+    const after = useGraphStore.getState().tasks.map((t) => ({ id: t.id, status: t.status }));
+    expect(after).toEqual(before); // 全恢复 todo
+  });
+
+  it('setTaskStatus: doing→done 不级联（前驱已在 todo→doing 时标过）', () => {
+    const a = useGraphStore.getState().addTask({ deadline: '2026-01-01' });
+    const b = useGraphStore.getState().addTask({ deadline: '2026-01-02' });
+    useGraphStore.getState().addEdge(a, b);
+    // b: todo→doing，a→done
+    useGraphStore.getState().setTaskStatus(b, 'doing');
+    expect(useGraphStore.getState().tasks.find((t) => t.id === a)!.status).toBe('done');
+    useGraphStore.setState({ past: [], future: [] });
+
+    // b: doing→done，不级联（a 保持 done）
+    useGraphStore.getState().setTaskStatus(b, 'done');
+    const s = useGraphStore.getState();
+    expect(s.tasks.find((t) => t.id === b)!.status).toBe('done');
+    expect(s.tasks.find((t) => t.id === a)!.status).toBe('done');
+    expect(s.past).toHaveLength(1);
+  });
+
+  it('setTaskStatus: 相同状态不级联不入历史', () => {
+    const a = useGraphStore.getState().addTask({ deadline: '2026-01-01' });
+    useGraphStore.setState({ past: [], future: [] });
+    useGraphStore.getState().setTaskStatus(a, 'todo'); // todo→todo
+    expect(useGraphStore.getState().past).toHaveLength(0);
+    expect(useGraphStore.getState().tasks.find((t) => t.id === a)!.status).toBe('todo');
+  });
 });

@@ -10,10 +10,26 @@ import './index.css';
 
 function App() {
   const loadPersisted = useGraphStore((s) => s.loadPersisted);
+  const loadDraft = useGraphStore((s) => s.loadDraft);
 
   useEffect(() => {
-    loadPersisted();
-  }, [loadPersisted]);
+    // 启动时优先恢复 IndexedDB 草稿（防丢失），无草稿则尝试旧 localStorage（已废弃，无副作用）
+    void loadDraft().then((restored) => {
+      if (!restored) loadPersisted();
+    });
+  }, [loadDraft, loadPersisted]);
+
+  // 有未保存改动时，关闭/刷新页面前提示（IndexedDB 草稿已自动暂存，提示是额外防误关）
+  useEffect(() => {
+    const handler = (e: BeforeUnloadEvent) => {
+      if (useGraphStore.getState().dirty) {
+        e.preventDefault();
+        e.returnValue = ''; // Chrome 需要 returnValue
+      }
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, []);
 
   useEffect(() => {
     const cleanup = setupShortcuts();

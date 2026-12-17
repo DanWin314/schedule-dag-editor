@@ -1,6 +1,12 @@
 import { create } from 'zustand';
 import type { Task, DepEdge, GraphConfig, TaskStatus, GranularityKind, ColorMode, GranularityLayoutMode } from '../types';
-import { validateState, type PersistedState } from './persistence';
+import {
+  validateState,
+  putDraft,
+  getDraft,
+  clearDraft,
+  type PersistedState,
+} from './persistence';
 import { getPredecessorClosure, getSuccessorClosure } from '../layout/depth';
 
 function genId(): string {
@@ -29,6 +35,10 @@ interface GraphState extends Snapshot {
   editingNodeId: string | null;
   past: Snapshot[];
   future: Snapshot[];
+  /** 当前打开的文件 handle（File System Access 模式，保存时写回；input fallback 无） */
+  currentFileHandle: FileSystemFileHandle | null;
+  /** 有未保存改动（标题栏显示 *） */
+  dirty: boolean;
 
   addTask: (task?: Partial<Task>) => string;
   removeTask: (id: string) => void;
@@ -59,6 +69,10 @@ interface GraphState extends Snapshot {
   loadPersisted: () => void;
   importState: (state: PersistedState) => void;
   exportState: () => PersistedState;
+  /** 保存成功后调用：设 currentFileHandle + 清 dirty + 清草稿 */
+  markSaved: (handle: FileSystemFileHandle | null) => void;
+  /** 启动时调：读 IndexedDB 草稿，有则恢复（含 handle），返回是否恢复 */
+  loadDraft: () => Promise<boolean>;
   batch: <T>(fn: () => T) => T;
 }
 
@@ -76,9 +90,20 @@ function snapshot(s: GraphState): Snapshot {
   };
 }
 
-function persist(_state: GraphState): void {
-  // 已改为内存状态：不再自动写入 localStorage。
-  // 用户通过工具栏「导入/导出 JSON」主动管理文件。
+// 草稿自动暂存 debounce timer（每次改动后延迟写入 IndexedDB，避免高频写入）
+let draftTimer: ReturnType<typeof setTimeout> | null = null;
+
+function persist(state: GraphState): void {
+  // 标记 dirty（有未保存改动）+ debounce 写 IndexedDB 草稿（防丢失）
+  // 真正的「保存」由 store.markSaved 触发（写文件 + 清草稿 + 清 dirty）
+  useGraphStore.setState({ dirty: true });
+  if (draftTimer) clearTimeout(draftTimer);
+  draftTimer = setTimeout(() => {
+    putDraft(
+      { tasks: state.tasks, edges: state.edges, config: state.config },
+      state.currentFileHandle,
+    ).catch(() => {});
+  }, 500);
 }
 
 function recordHistory(set: (fn: (s: GraphState) => Partial<GraphState>) => void, get: () => GraphState): void {
@@ -112,6 +137,8 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   editingNodeId: null,
   past: [],
   future: [],
+  currentFileHandle: null,
+  dirty: false,
 
   addTask: (task?: Partial<Task>) => {
     recordHistory(set, get);
@@ -306,6 +333,10 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       danglingNodeIds: [],
       editingNodeId: null,
       focusId: null,
+      // 导入后内容未保存（直到用户「保存」），dirty=true
+      // handle 不在此设（打开文件用 markSaved/loadDraft 设）
+      currentFileHandle: null,
+      dirty: true,
     }));
   },
 
@@ -316,6 +347,37 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       edges: s.edges.map((e) => ({ ...e })),
       config: { ...s.config },
     };
+  },
+
+  markSaved: (handle) => {
+    set(() => ({ currentFileHandle: handle, dirty: false }));
+    clearDraft().catch(() => {});
+  },
+
+  loadDraft: async () => {
+    const draft = await getDraft();
+    if (!draft) return false;
+    const errors = validateState(draft.state);
+    if (errors.length > 0) {
+      // 草稿损坏，清掉避免反复加载失败
+      clearDraft().catch(() => {});
+      return false;
+    }
+    set(() => ({
+      tasks: draft.state.tasks.map((t) => ({ ...t })),
+      edges: draft.state.edges.map((e) => ({ ...e })),
+      config: { ...draft.state.config },
+      past: [],
+      future: [],
+      danglingNodeIds: [],
+      editingNodeId: null,
+      focusId: null,
+      // 恢复草稿：保留原文件 handle（若权限仍在可继续「保存」写回，否则走「另存为」）
+      // dirty=true：草稿是未保存内容，用户需主动「保存」
+      currentFileHandle: draft.fileHandle ?? null,
+      dirty: true,
+    }));
+    return true;
   },
 
   batch: (fn) => {

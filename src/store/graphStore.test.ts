@@ -10,6 +10,8 @@ describe('graphStore', () => {
       deleteMode: false,
       past: [],
       future: [],
+      currentFileHandle: null,
+      dirty: false,
       config: { granularity: 'day', granularityLayoutMode: 'equal', colorMode: 'progress' },
     });
   });
@@ -238,9 +240,27 @@ describe('graphStore', () => {
 
   it('setTaskStatus: 相同状态不级联不入历史', () => {
     const a = useGraphStore.getState().addTask({ deadline: '2026-01-01' });
-    useGraphStore.setState({ past: [], future: [] });
+    useGraphStore.setState({ past: [], future: [], dirty: false });
     useGraphStore.getState().setTaskStatus(a, 'todo'); // todo→todo
     expect(useGraphStore.getState().past).toHaveLength(0);
     expect(useGraphStore.getState().tasks.find((t) => t.id === a)!.status).toBe('todo');
+  });
+
+  it('mutation 后 dirty=true，markSaved 后 dirty=false', () => {
+    useGraphStore.getState().addTask({ deadline: '2026-01-01' });
+    expect(useGraphStore.getState().dirty).toBe(true);
+    useGraphStore.getState().markSaved(null);
+    expect(useGraphStore.getState().dirty).toBe(false);
+    expect(useGraphStore.getState().currentFileHandle).toBe(null);
+  });
+
+  it('importState 后 dirty=true + handle=null', () => {
+    useGraphStore.getState().importState({
+      tasks: [{ id: 'x', content: 'x', type: 'default', deadline: '2026-01-01', status: 'todo' }],
+      edges: [],
+      config: { granularity: 'day', granularityLayoutMode: 'equal', colorMode: 'progress' },
+    });
+    expect(useGraphStore.getState().dirty).toBe(true);
+    expect(useGraphStore.getState().currentFileHandle).toBe(null);
   });
 });

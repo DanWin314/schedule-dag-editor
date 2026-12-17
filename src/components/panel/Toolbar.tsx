@@ -2,7 +2,15 @@ import { useRef, useState } from 'react';
 import { useGraphStore } from '../../store/graphStore';
 import { getReactFlowInstance } from '../../reactFlowInstance';
 import { exportCanvasImage } from '../../utils/exportImage';
-import { exportStateToFile, importStateFromFile } from '../../store/persistence';
+import {
+  exportStateToFile,
+  importStateFromFile,
+  openFileWithPicker,
+  saveFileAsWithPicker,
+  writeStateToHandle,
+  verifyPermission,
+  supportsFileSystemAccess,
+} from '../../store/persistence';
 import type { GranularityKind, ColorMode } from '../../types';
 
 const GRANULARITIES: GranularityKind[] = ['3h', 'day', 'week'];
@@ -26,6 +34,8 @@ export function Toolbar() {
   const canRedo = useGraphStore((s) => s.future.length > 0);
   const [exporting, setExporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
+  const [fileBusy, setFileBusy] = useState(false);
+  const dirty = useGraphStore((s) => s.dirty);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleExport = async () => {
@@ -42,14 +52,84 @@ export function Toolbar() {
     }
   };
 
-  const handleExportJson = () => {
-    const st = useGraphStore.getState();
-    exportStateToFile(st.exportState());
+  // 打开：File System Access 原生对话框优先，fallback 隐藏 input
+  const handleOpen = async () => {
+    if (fileBusy) return;
+    setFileBusy(true);
+    setImportError(null);
+    try {
+      // File System Access 模式
+      const result = await openFileWithPicker();
+      if (result) {
+        useGraphStore.getState().importState(result.state);
+        useGraphStore.getState().markSaved(result.handle);
+        // importState 设 dirty=true + handle=null，markSaved 后 dirty=false + handle=result.handle
+        // 但 importState 在 markSaved 前已设 handle=null，markSaved(result.handle) 覆盖正确
+        return;
+      }
+      // fallback：不支持 File System Access，用隐藏 input
+      if (!supportsFileSystemAccess()) {
+        fileInputRef.current?.click();
+      }
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : String(err));
+      setTimeout(() => setImportError(null), 3000);
+    } finally {
+      setFileBusy(false);
+    }
   };
 
-  const handleImportClick = () => {
+  // 保存：有 handle 且权限在 → 写回原文件；否则走另存为
+  const handleSave = async () => {
+    if (fileBusy) return;
+    const st = useGraphStore.getState();
+    if (st.tasks.length === 0) return;
+    setFileBusy(true);
     setImportError(null);
-    fileInputRef.current?.click();
+    try {
+      const handle = st.currentFileHandle;
+      if (handle && (await verifyPermission(handle, 'readwrite'))) {
+        await writeStateToHandle(handle, st.exportState());
+        useGraphStore.getState().markSaved(handle);
+        return;
+      }
+      // 无 handle 或权限丢失 → 另存为
+      await handleSaveAs();
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : String(err));
+      setTimeout(() => setImportError(null), 3000);
+    } finally {
+      setFileBusy(false);
+    }
+  };
+
+  // 另存为：File System Access 原生保存对话框优先，fallback 下载
+  const handleSaveAs = async () => {
+    if (fileBusy) return;
+    const st = useGraphStore.getState();
+    if (st.tasks.length === 0) return;
+    setFileBusy(true);
+    setImportError(null);
+    try {
+      const handle = await saveFileAsWithPicker(st.exportState(), 'schedule.json');
+      if (handle) {
+        useGraphStore.getState().markSaved(handle);
+      } else {
+        // fallback：不支持 File System Access 或用户取消另存为对话框，走下载
+        // 用户取消时（handle=null）也走下载？不：取消应不操作。
+        // 但 fallback（不支持）时 handle 也为 null，需区分。
+        if (!supportsFileSystemAccess()) {
+          exportStateToFile(st.exportState(), 'schedule.json');
+          useGraphStore.getState().markSaved(null);
+        }
+        // 支持但用户取消：handle=null，不操作（保持原 dirty 状态）
+      }
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : String(err));
+      setTimeout(() => setImportError(null), 3000);
+    } finally {
+      setFileBusy(false);
+    }
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -59,10 +139,10 @@ export function Toolbar() {
     try {
       const state = await importStateFromFile(file);
       useGraphStore.getState().importState(state);
+      // fallback 模式无 handle，dirty=true（importState 已设）
       setImportError(null);
     } catch (err) {
       setImportError(err instanceof Error ? err.message : String(err));
-      // 3 秒后自动清除错误提示
       setTimeout(() => setImportError(null), 3000);
     }
   };
@@ -132,28 +212,27 @@ export function Toolbar() {
       <div className="toolbar__group">
         <button
           className="btn"
-          onClick={handleExport}
-          disabled={exporting}
-          title="导出整个画布为 PNG 图片（边界 = 所有任务的最早/最晚范围）"
+          onClick={handleOpen}
+          disabled={fileBusy}
+          title="打开 JSON 文件（Chrome/Edge 支持原生文件对话框，其他浏览器用文件选择器）"
         >
-          {exporting ? '导出中…' : '导出图片'}
-        </button>
-      </div>
-
-      <div className="toolbar__group">
-        <button
-          className="btn"
-          onClick={handleExportJson}
-          title="导出图数据为 JSON 文件（可存入本地仓库 git 管理）"
-        >
-          导出 JSON
+          打开
         </button>
         <button
           className="btn"
-          onClick={handleImportClick}
-          title="从 JSON 文件导入图数据（会替换当前内容，建议先导出备份）"
+          onClick={handleSave}
+          disabled={fileBusy || !dirty}
+          title="保存到当前文件（首次保存或权限丢失时走另存为）"
         >
-          导入 JSON
+          保存{dirty ? ' *' : ''}
+        </button>
+        <button
+          className="btn"
+          onClick={handleSaveAs}
+          disabled={fileBusy}
+          title="另存为新文件（Chrome/Edge 原生保存对话框，其他浏览器下载文件）"
+        >
+          另存为
         </button>
         <input
           ref={fileInputRef}
@@ -171,6 +250,17 @@ export function Toolbar() {
             导入失败
           </span>
         )}
+      </div>
+
+      <div className="toolbar__group">
+        <button
+          className="btn"
+          onClick={handleExport}
+          disabled={exporting}
+          title="导出整个画布为 PNG 图片（边界 = 所有任务的最早/最晚范围）"
+        >
+          {exporting ? '导出中…' : '导出图片'}
+        </button>
       </div>
     </div>
   );

@@ -52,7 +52,7 @@ src/
   types/index.ts              # 类型定义 + LAYOUT_METRICS + 3h slot 配置
   store/
     graphStore.ts             # Zustand store：图数据 + 配置 + 历史（自写 batch）+ dangling 临时态
-    persistence.ts            # JSON 文件导入导出 + 校验（纯内存状态，无 localStorage）
+    persistence.ts            # File System Access（打开/保存对话框）+ IndexedDB 草稿自动恢复 + JSON 序列化校验
   time/
     granularity.ts            # 粒度定义、格切分、deadline↔cellIndex 互转、3h slot 映射
     granularity.test.ts       # 3h slot 映射回归（+12 测试）
@@ -73,7 +73,7 @@ src/
     edges/DepEdge.tsx             # 有向依赖边（Bezier，透明粗线 hit area + selected 高亮）
     background/TimeAxis.tsx       # 时间轴参考线（竖线随 viewport 变换 + 文字固定顶部）
     panel/InfoPanel.tsx          # 选中节点信息面板（改 deadline 走约束引擎）
-    panel/Toolbar.tsx            # 工具栏（粒度/排版/染色/删除模式/撤销重做/导出图片/导出导入 JSON）
+    panel/Toolbar.tsx            # 工具栏（粒度/排版/染色/删除模式/撤销重做/打开保存另存为/导出图片）
   utils/exportImage.ts          # 画布导出 PNG（html-to-image，边界=所有任务范围+时间轴+padding）
   interactions/index.ts       # useCreateInteractions / useDeleteInteractions / useAdjustInteractions（moveDeadlineWithCascade）
   interactions/groupMove.ts   # 多选拖动：统一时间位移 + 外部前驱/后继约束裁剪
@@ -471,14 +471,26 @@ recordHistory():
 
 ### 8.4 持久化
 
-`persistence.ts`：纯内存状态 + 用户主动导入导出 JSON 文件（早期版本用 localStorage 自动保存，已废弃）。
+`persistence.ts`：File System Access API（原生打开/保存对话框）+ IndexedDB 草稿自动恢复。
 
-- **导出 JSON**：`exportStateToFile(state, filename?)` 生成 `{$schema:"schedule-dag-editor", version:1, tasks, edges, config}` 格式的 JSON 文件下载；`filename` 可选，默认 `schedule-<时间戳>.json`。
-- **导入 JSON**：`importStateFromFile(file)` 只做文件级检查（`$schema` / `version` / `tasks` / `edges` / `config` 是否存在，版本是否支持）；深度校验在 `store.importState(state)` 里调用 `validateState`（id/content/type/deadline 类型、status 枚举、edges.source/target 必须引用存在的 task），失败抛错。
-- **store 接口**：`exportState()` 返回当前状态副本，`importState(state)` 校验后整体替换（清空历史、focus、dangling、editing，导入前的操作无法 undo）。
-- **使用场景**：JSON 文件可存入本地仓库用 git 管理，跨设备同步、分享、清缓存均不丢失；导入会替换当前内容，建议先导出备份。
+**打开/保存/另存为**（File System Access 优先，Firefox/Safari fallback）：
+- `openFileWithPicker()`：`showOpenFilePicker` 原生对话框，返回 `{ state, handle }`（handle 为 `FileSystemFileHandle`）；不支持时返回 null，Toolbar fallback 到隐藏 input。
+- `saveFileAsWithPicker(state, suggestedName)`：`showSaveFilePicker` 原生保存对话框，返回新 handle 并写入；不支持时返回 null，Toolbar fallback 到 `exportStateToFile` 下载。
+- `writeStateToHandle(handle, state)`：`handle.createWritable()` 写回现有文件（「保存」写回当前打开的文件）。
+- `verifyPermission(handle, mode)`：`queryPermission`/`requestPermission` 校验读写权限（刷新后 handle 仍在但权限需重新确认，requestPermission 需用户手势，「保存」按钮点击即手势）。
+- `exportStateToFile(state, filename?)` / `importStateFromFile(file)`：fallback 下载/解析（隐藏 input）。
+- `serializeState` / `parseState`：JSON 序列化/解析（`{$schema, version, tasks, edges, config}`），`validateState` 校验 id/content/type/deadline/status、edges.source/target 存在性。
 
-`persist()` 与 `loadPersisted()` 在 store 中保留为 no-op（mutation/挂载后仍调用但无副作用），避免大量调用点改动。
+**草稿自动恢复**（IndexedDB，防退出未保存丢失）：
+- `putDraft(state, fileHandle?)`：每次改动 debounce 500ms 写入（含原文件 handle，恢复后可继续「保存」写回）。
+- `getDraft()`：启动时读草稿，返回 `{ state, fileHandle?, timestamp }`。
+- `clearDraft()`：「保存」成功后清空（已存到文件不再需草稿）。
+- store 字段 `currentFileHandle` + `dirty`：`persist()` 每次改动设 `dirty=true` + debounce 写草稿；`markSaved(handle)` 设 handle + 清 dirty + clearDraft；`loadDraft()` 启动恢复（dirty=true 因草稿未保存）。
+- App `beforeunload`：`dirty` 时弹浏览器提示（IndexedDB 草稿已自动保存，提示是额外防误关）。
+
+**文件格式**（version=1）：`{$schema:"schedule-dag-editor", version:1, tasks, edges, config}`。
+
+**使用场景**：JSON 文件存本地仓库用 git 管理；草稿是防丢失（崩溃/误关），文件是正式归档；跨设备同步靠 git，不依赖浏览器存储。
 
 ---
 

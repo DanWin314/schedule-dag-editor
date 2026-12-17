@@ -151,17 +151,19 @@ describe('graphStore', () => {
     expect(s.past).toHaveLength(1);
   });
 
-  it('setTaskStatus: todo→doing 前驱闭包标 done', () => {
+  it('setTaskStatus: todo→doing 不级联前驱（doing 不代表前提完成）', () => {
     const a = useGraphStore.getState().addTask({ deadline: '2026-01-01' });
     const b = useGraphStore.getState().addTask({ deadline: '2026-01-02' });
     useGraphStore.getState().addEdge(a, b);
     useGraphStore.setState({ past: [], future: [] });
 
-    // b: todo→doing，前驱 a 标 done
+    // b: todo→doing，前驱 a 不级联（保持 todo）
     useGraphStore.getState().setTaskStatus(b, 'doing');
     const s = useGraphStore.getState();
     expect(s.tasks.find((t) => t.id === b)!.status).toBe('doing');
-    expect(s.tasks.find((t) => t.id === a)!.status).toBe('done');
+    expect(s.tasks.find((t) => t.id === a)!.status).toBe('todo');
+    // 只改 b 一个，1 条历史
+    expect(s.past).toHaveLength(1);
   });
 
   it('setTaskStatus: done→todo 后继闭包标 todo', () => {
@@ -217,16 +219,16 @@ describe('graphStore', () => {
     expect(after).toEqual(before); // 全恢复 todo
   });
 
-  it('setTaskStatus: doing→done 不级联（前驱已在 todo→doing 时标过）', () => {
+  it('setTaskStatus: doing→done 标前驱闭包为 done（完成才级联）', () => {
     const a = useGraphStore.getState().addTask({ deadline: '2026-01-01' });
     const b = useGraphStore.getState().addTask({ deadline: '2026-01-02' });
     useGraphStore.getState().addEdge(a, b);
-    // b: todo→doing，a→done
+    // b: todo→doing，a 不级联（保持 todo）
     useGraphStore.getState().setTaskStatus(b, 'doing');
-    expect(useGraphStore.getState().tasks.find((t) => t.id === a)!.status).toBe('done');
+    expect(useGraphStore.getState().tasks.find((t) => t.id === a)!.status).toBe('todo');
     useGraphStore.setState({ past: [], future: [] });
 
-    // b: doing→done，不级联（a 保持 done）
+    // b: doing→done，前驱 a 标 done（真正完成才级联）
     useGraphStore.getState().setTaskStatus(b, 'done');
     const s = useGraphStore.getState();
     expect(s.tasks.find((t) => t.id === b)!.status).toBe('done');

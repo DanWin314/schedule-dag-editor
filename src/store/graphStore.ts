@@ -165,8 +165,8 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       const updates = new Map<string, TaskStatus>();
       updates.set(id, status);
 
-      if (oldStatus === 'todo' && (status === 'doing' || status === 'done')) {
-        // 前驱闭包标 done（跳过已是 done 的，避免无意义改动）
+      if (status === 'done' && oldStatus !== 'done') {
+        // 切到 done（无论从 todo 还是 doing）：前驱闭包标 done（跳过已是 done 的，避免无意义改动）
         const preds = getPredecessorClosure(id, s.tasks, s.edges);
         for (const pid of preds) {
           const t = s.tasks.find((tt) => tt.id === pid);

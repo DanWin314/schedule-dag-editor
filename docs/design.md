@@ -459,14 +459,15 @@ recordHistory():
 
 | 转换 | 级联动作 |
 | --- | --- |
-| `todo` → `doing`/`done` | 前驱闭包（所有上游）标为 `done`（跳过已是 done 的，避免无意义改动） |
+| 任意 → `done` | 前驱闭包（所有上游）标为 `done`（跳过已是 done 的，避免无意义改动） |
 | `done` → `todo`/`doing` | 后继闭包（所有下游）标为 `todo`（跳过已是 todo 的） |
-| `doing` → `done` / `doing` → `todo` | 不级联（前驱在 `todo`→`doing` 时已标过；后继在 `done`→`todo` 时才级联） |
+| `todo` → `doing` / `doing` → `todo` | 不级联（「进行中」不代表前提完成，开始做不强制标前驱） |
 
 - 闭包用 `getPredecessorClosure` / `getSuccessorClosure`（递归，DAG 无环安全）。
 - 相同状态不触发级联、不入历史。
+- 「进行中」不级联：`todo`→`doing` 不强制标前驱（开始做不代表前提完成）；只有切到 `done`（真正完成）才级联前驱。
 - 入口统一：状态点单击（`onCycleStatus`）、InfoPanel 状态按钮、`editor.setTaskStatus` 都走 `store.setTaskStatus`，自动获得级联能力。
-- 测试见 `graphStore.test.ts`（todo→done 前驱闭包、done→todo 后继闭包、doing→done 不级联、相同状态不入历史、undo 一次恢复）。
+- 测试见 `graphStore.test.ts`（todo→done 前驱闭包、todo→doing 不级联、done→todo 后继闭包、done→doing 后继闭包、doing→done 标前驱、相同状态不入历史、undo 一次恢复）。
 
 ### 8.4 持久化
 
